@@ -16,13 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from graphs.graph import call_retry_loop_node, init_workflow_node, main_graph
-from graphs.nodes.asset_management_node import asset_management_node
-from graphs.nodes.extract_elements_node import extract_elements_node
-from graphs.nodes.generate_ref_images_node import generate_ref_images_node
-from graphs.nodes.script_gen_node import script_gen_node
-from graphs.nodes.storyboard_node import storyboard_node
-from graphs.nodes.video_integration_node import video_integration_node
+from graphs.graph import init_workflow_node, main_graph
+from graphs.stages import WORKFLOW_STAGE_ORDER, STAGE_NODE_MAP, run_stage_node
 from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanFeedback, StageName
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
@@ -43,17 +38,6 @@ except AttributeError:
 
 TIMEOUT_SECONDS = 900
 HEADER_X_RUN_ID = "x-run-id"
-
-
-STAGE_ORDER: list[StageName] = [
-    "script_gen",
-    "extract_elements",
-    "storyboard",
-    "generate_ref_images",
-    "retry_loop",
-    "video_integration",
-    "asset_management",
-]
 
 
 class StageRerunRequest(BaseModel):
@@ -117,18 +101,12 @@ class GraphService:
 
         init_update = init_workflow_node(state)
         state = _merge_state(state, init_update)
-        node_map = {
-            "script_gen": script_gen_node,
-            "extract_elements": extract_elements_node,
-            "storyboard": storyboard_node,
-            "generate_ref_images": generate_ref_images_node,
-            "retry_loop": call_retry_loop_node,
-            "video_integration": video_integration_node,
-            "asset_management": asset_management_node,
-        }
-        start_index = STAGE_ORDER.index(request.stage)
-        for stage in STAGE_ORDER[start_index:]:
-            update = node_map[stage](state)
+        if request.stage == "init":
+            start_index = 0
+        else:
+            start_index = WORKFLOW_STAGE_ORDER.index(request.stage)
+        for stage in WORKFLOW_STAGE_ORDER[start_index:]:
+            update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
             state = _merge_state(state, update)
 
         result = to_plain_data(state.model_dump())

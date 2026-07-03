@@ -64,5 +64,12 @@ artifacts under `runtime/media`. This keeps Windows development fast and
 dependency-light. Linux deployment can reuse the same graph and replace service
 adapters without touching node contracts.
 
-Frontend code belongs under `frontend/`; it should talk to the backend through
-HTTP APIs rather than importing backend modules.
+Frontend code belongs under `frontend/`. It is a React + TypeScript + Vite
+single-page app with Tailwind CSS, shadcn/ui source components, TanStack Query,
+Zustand, and React Router. It talks to the backend only through HTTP APIs rather
+than importing backend modules.
+
+During local development, the frontend defaults to `VITE_API_BASE_URL=/api`.
+Vite proxies `/api/*` to `http://127.0.0.1:5000/*`, so the app can call
+`/health`, `/run`, `/rerun_stage`, and asset APIs without browser CORS friction.
+Static HTML prototypes from the earlier phase are kept under `frontend/legacy/`.

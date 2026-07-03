@@ -3,10 +3,11 @@
 ## 项目概述
 
 - 名称: 视频生产多 Agent 协作工作流
-- 技术栈: Python 3.12, LangGraph, FastAPI, Pydantic
+- 技术栈: Python 3.12, LangGraph, FastAPI, Pydantic；前端使用 React, TypeScript, Vite, Tailwind CSS, shadcn/ui, TanStack Query, Zustand, React Router
 - 运行方式: Windows/conda 本地开发，Linux 部署
 - 外部依赖策略: 不依赖平台绑定 runtime/SDK。LLM 和媒体生成通过 `backend/src/services` 适配层接入。
 - 目录策略: `backend/` 放后端，`frontend/` 放前端，前后端只通过 HTTP API 通信。
+- 前端开发: 默认通过 Vite `/api` 代理访问后端 `http://127.0.0.1:5000`，shadcn 组件源码放在 `frontend/src/components/ui`
 
 ## 当前节点
 

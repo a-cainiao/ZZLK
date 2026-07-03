@@ -1,0 +1,88 @@
+"""Workflow stage registry and execution helpers."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from time import perf_counter
+from typing import Any
+
+from graphs.loop_graph_retry import retry_loop_subgraph
+from graphs.nodes.asset_management_node import asset_management_node
+from graphs.nodes.extract_elements_node import extract_elements_node
+from graphs.nodes.generate_ref_images_node import generate_ref_images_node
+from graphs.nodes.script_gen_node import script_gen_node
+from graphs.nodes.storyboard_node import storyboard_node
+from graphs.nodes.video_integration_node import video_integration_node
+from graphs.state import GlobalState, StageExecution, StageName
+
+
+StageNode = Callable[[GlobalState], dict[str, Any]]
+
+
+WORKFLOW_STAGE_ORDER: list[StageName] = [
+    "script_gen",
+    "extract_elements",
+    "storyboard",
+    "generate_ref_images",
+    "retry_loop",
+    "video_integration",
+    "asset_management",
+]
+
+
+def call_retry_loop_node(state: GlobalState) -> dict[str, Any]:
+    result = retry_loop_subgraph.invoke(
+        {
+            "storyboard": state.storyboard,
+            "reference_images": state.reference_images,
+            "production_plan": state.production_plan,
+            "common_video_requirements": state.common_video_requirements,
+            "human_feedback": state.human_feedback,
+            "target_scene_indexes": state.target_scene_indexes,
+            "max_retry": state.max_retry,
+        }
+    )
+    return {
+        "video_segments": result.get("video_segments", []),
+        "quality_report": result.get("quality_report"),
+        "is_quality_passed": result.get("is_quality_passed", False),
+    }
+
+
+STAGE_NODE_MAP: dict[StageName, StageNode] = {
+    "script_gen": script_gen_node,
+    "extract_elements": extract_elements_node,
+    "storyboard": storyboard_node,
+    "generate_ref_images": generate_ref_images_node,
+    "retry_loop": call_retry_loop_node,
+    "video_integration": video_integration_node,
+    "asset_management": asset_management_node,
+}
+
+
+def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dict[str, Any]:
+    started_at = perf_counter()
+    update = node(state)
+    duration_ms = round((perf_counter() - started_at) * 1000, 2)
+    return {
+        **update,
+        "stage_status": {
+            **state.stage_status,
+            stage: StageExecution(
+                stage=stage,
+                status="success",
+                message=f"{stage} completed",
+                retry_count=state.retry_count,
+                metadata={"duration_ms": duration_ms},
+            ),
+        },
+    }
+
+
+def build_registered_stage_node(stage: StageName) -> StageNode:
+    node = STAGE_NODE_MAP[stage]
+
+    def wrapped(state: GlobalState) -> dict[str, Any]:
+        return run_stage_node(stage, node, state)
+
+    wrapped.__name__ = f"{stage}_registered_node"
+    return wrapped

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 StageName = Literal[
+    "init",
     "script_gen",
     "extract_elements",
     "storyboard",

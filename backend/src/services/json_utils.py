@@ -16,6 +16,11 @@ def parse_json_value(text: str, default: Any) -> Any:
     if not match:
         return default
 
+    try:
+        return json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return default
+
 
 def to_plain_data(value: Any) -> Any:
     if hasattr(value, "model_dump"):
@@ -25,8 +30,3 @@ def to_plain_data(value: Any) -> Any:
     if isinstance(value, list):
         return [to_plain_data(item) for item in value]
     return value
-
-    try:
-        return json.loads(match.group(1))
-    except json.JSONDecodeError:
-        return default

@@ -15,6 +15,7 @@ except AttributeError:
     pass
 
 from graphs.graph import main_graph  # noqa: E402
+from graphs.stages import WORKFLOW_STAGE_ORDER  # noqa: E402
 from services.json_utils import to_plain_data  # noqa: E402
 
 
@@ -24,6 +25,9 @@ def main() -> None:
     assert result["final_video_url"]
     assert result["quality_report"]["is_passed"] is True
     assert result["asset_library"]["url"]
+    assert result["stage_status"]["init"]["status"] == "success"
+    for stage in WORKFLOW_STAGE_ORDER:
+        assert result["stage_status"][stage]["status"] == "success"
 
 
 if __name__ == "__main__":

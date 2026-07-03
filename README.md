@@ -3,7 +3,7 @@
 前后端分离结构：
 
 - `backend/`: LangGraph + FastAPI 后端
-- `frontend/`: 前端预留目录
+- `frontend/`: React + TypeScript + Vite 前端控制台
 - `.env.example`: 统一配置模板
 
 配置只从环境变量读取。复制 `.env.example` 为 `.env` 后按需修改：
@@ -33,6 +33,22 @@ python backend/src/main.py -m flow -i "制作一个关于城市夜景的宣传�
 ```powershell
 python backend/src/main.py -m http -p 5000
 ```
+
+启动前端：
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+默认前端地址为 `http://127.0.0.1:5173`。如果端口被占用，可以指定其他端口：
+
+```powershell
+npx vite --host 0.0.0.0 --port 5175 --strictPort
+```
+
+开发环境下前端通过 Vite 代理访问后端：`/api/* -> http://127.0.0.1:5000/*`。
 
 调用：
 
@@ -86,15 +102,27 @@ MEDIA_PROVIDER=mock
 
 ## 前端接入
 
-后端已开启 CORS，默认允许：
+前端技术栈：
+
+- React + TypeScript + Vite
+- Tailwind CSS
+- shadcn/ui 源码组件
+- TanStack Query
+- Zustand
+- React Router
+
+前端默认使用 `VITE_API_BASE_URL=/api`，由 Vite dev server 代理到后端，因此本地开发通常不需要额外处理 CORS。
+
+后端也已开启 CORS，默认允许：
 
 - `http://localhost:3000`
 - `http://localhost:5173`
+- `http://localhost:5175`
 
 如需调整，在 `.env` 中修改：
 
 ```env
-BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173
+BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhost:5175
 ```
 
 ## 主要入口
@@ -104,4 +132,5 @@ BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 - `backend/src/graphs/loop_graph_retry.py`: 视频生成/质检重试子图
 - `backend/src/services/`: LLM 和媒体适配层
 - `backend/prompts/`: Markdown 提示词，支持 Jinja 占位符
-- `frontend/`: 后续前端目录
+- `frontend/`: React/Vite 前端控制台
+- `frontend/legacy/`: 旧静态 HTML 预览页
