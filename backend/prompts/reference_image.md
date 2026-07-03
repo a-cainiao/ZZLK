@@ -1,0 +1,25 @@
+# Reference Image Prompt
+
+## First Frame
+
+{{ scene_description }}，起始画面，{{ style_hint }}
+
+分镜序号：{{ scene_index }}
+匹配元素：{{ matched_elements }}
+匹配素材：{{ matched_assets }}
+制作方案：{{ production_plan }}
+通用要求：{{ common_video_requirements }}
+人工反馈：{{ human_feedback }}
+要求：优先保持主角、配角、固定场景、固定素材的一致性；面向竖屏视频构图时，主体居中且上方留出安全区。
+
+## Last Frame
+
+{{ scene_description }}，结束画面，{{ style_hint }}
+
+分镜序号：{{ scene_index }}
+匹配元素：{{ matched_elements }}
+匹配素材：{{ matched_assets }}
+制作方案：{{ production_plan }}
+通用要求：{{ common_video_requirements }}
+人工反馈：{{ human_feedback }}
+要求：延续起始画面的角色、服饰、场景和关键物体一致性；避免水印、畸形手指、错误文字和无关标志。

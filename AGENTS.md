@@ -1,104 +1,67 @@
+# AGENTS.md
+
 ## 项目概述
-- **名称**: 视频生产多Agent协作工作流
-- **功能**: 从用户需求到最终视频的自动化生产流程，包含剧本生成、关键元素提取、参考图生成、分镜规划、视频生成、质量评估和整合剪辑
 
-### 节点清单
-| 节点名 | 文件位置 | 类型 | 功能描述 | 分支逻辑 | 配置文件 |
-|-------|---------|------|---------|---------|---------|
-| script_gen | `nodes/script_gen_node.py` | agent | 剧本生成 | - | `config/script_gen_cfg.json` |
-| extract_elements | `nodes/extract_elements_node.py` | agent | 关键元素提取 | - | `config/extract_elements_cfg.json` |
-| generate_ref_images | `nodes/generate_ref_images_node.py` | task | 参考图生成 | - | - |
-| storyboard | `nodes/storyboard_node.py` | agent | 分镜规划 | - | `config/storyboard_cfg.json` |
-| retry_loop | `graph.py` | loopcond | 视频生成与质量检查循环（智能参考图匹配） | 调用子图实现重试逻辑 | - |
-| video_integration | `nodes/video_integration_node.py` | task | 视频整合 | - | - |
-| asset_management | `nodes/asset_management_node.py` | task | 素材库管理 | - | - |
+- 名称: 视频生产多 Agent 协作工作流
+- 技术栈: Python 3.12, LangGraph, FastAPI, Pydantic
+- 运行方式: Windows/conda 本地开发，Linux 部署
+- 外部依赖策略: 不依赖平台绑定 runtime/SDK。LLM 和媒体生成通过 `backend/src/services` 适配层接入。
+- 目录策略: `backend/` 放后端，`frontend/` 放前端，前后端只通过 HTTP API 通信。
 
-**类型说明**: task(task节点) / agent(大模型) / condition(条件分支) / loopcond(条件循环) / looparray(列表循环)
+## 当前节点
 
-## 子图清单
-| 子图名 | 文件位置 | 功能描述 | 被调用节点 |
-|-------|---------|------|---------|-----------|
-| retry_loop_subgraph | `loop_graph_retry.py` | 视频生成与质量检查循环（支持连贯性和重试） | retry_loop |
+| 节点名 | 文件 | 功能 |
+| --- | --- | --- |
+| init | `backend/src/graphs/graph.py` | 初始化工作流配置 |
+| script_gen | `backend/src/graphs/nodes/script_gen_node.py` | 生成剧本 |
+| extract_elements | `backend/src/graphs/nodes/extract_elements_node.py` | 提取角色/场景/物体 |
+| storyboard | `backend/src/graphs/nodes/storyboard_node.py` | 生成结构化分镜 |
+| generate_ref_images | `backend/src/graphs/nodes/generate_ref_images_node.py` | 生成每个分镜的参考图工件 |
+| retry_loop | `backend/src/graphs/loop_graph_retry.py` | 生成视频片段并质检重试 |
+| video_integration | `backend/src/graphs/nodes/video_integration_node.py` | 整合最终视频工件 |
+| asset_management | `backend/src/graphs/nodes/asset_management_node.py` | 输出素材库 manifest |
 
-## 技能使用
-- 节点`script_gen`使用LLM技能进行剧本创作
-- 节点`extract_elements`使用LLM技能提取关键元素
-- 节点`generate_ref_images`使用图片生成技能生成多角度参考图
-- 节点`generate_ref_images`使用对象存储技能保存参考图
-- 节点`storyboard`使用LLM技能进行分镜规划
-- 节点`retry_loop`（子图内部）使用视频生成技能批量生成视频片段
-  - 支持首尾帧连贯性（前一场景最后一帧作为下一场景首帧）
-  - 智能匹配参考图（关键词权重、角度选择）
-  - 支持多参考图（需切换到支持模型）
-  - 返回最后一帧用于场景连贯性
-- 节点`retry_loop`（子图内部）使用LLM技能进行质量评估
-- 节点`video_integration`使用视频编辑技能进行视频剪辑、转场、字幕添加
-- 节点`asset_management`使用对象存储技能管理素材库
+## 提示词
 
-## 工作流说明
+- 提示词统一存放在 `backend/prompts/*.md`
+- LLM 节点优先读取 Markdown 提示词，不在代码里硬编码大段提示词
+- 提示词文件使用 `## System`、`## User` 或自定义二级标题分段
+- 提示词支持 Jinja 占位符，例如 `{{ user_request }}`
 
-### 核心流程
-1. **剧本生成** (script_gen): 根据用户需求生成完整剧本
-2. **关键元素提取** (extract_elements): 从剧本中提取关键角色和场景
-3. **参考图生成** (generate_ref_images): 为关键元素生成多角度参考图（正面、侧面、背面），确保风格一致性
-4. **分镜规划** (storyboard): 将剧本拆解为3-5个分镜，包含画面描述、时长、景别、运镜
-5. **视频生成与质量检查循环** (retry_loop):
-   - **首尾帧连贯性**：使用前一场景的最后一帧作为下一场景的首帧，确保视觉连贯性
-   - **智能参考图匹配**：根据场景描述自动选择最相关的参考图
-     - 关键词权重机制（7-10分）
-     - 完全匹配加分（+15分）
-     - 智能角度选择（正面、侧面、背面）
-   - **多参考图支持**（可选）：为每个场景使用多张参考图（需切换到支持模型）
-   - 批量生成视频片段（使用匹配的参考图作为输入）
-   - 自动保存每一帧的最后一帧
-   - 质量评估
-   - 若质量不合格且未达最大重试次数，则重新生成（最多3次）
-6. **视频整合** (video_integration):
-   - 合并视频片段（添加转场）
-   - 生成并添加字幕
-   - 输出最终视频
-7. **素材库管理** (asset_management): 将剧本、分镜、参考图、视频片段、最终视频保存到对象存储
+## 工作流
 
-### 输入输出
-- **输入**: `user_request` - 用户需求描述，如"制作一个关于城市夜景的宣传视频"
-- **输出**: `final_video_url` - 最终视频URL，`quality_report` - 质量评估报告，`asset_library` - 素材库
+```text
+user_request
+  -> script_gen
+  -> extract_elements
+  -> storyboard
+  -> generate_ref_images
+  -> retry_loop_subgraph
+  -> video_integration
+  -> asset_management
+```
 
-### 新增特性（v2.1）
-- **配置文件系统**：支持通过配置文件自定义视频生成参数
-  - 模型选择：doubao-seedance-1-5-pro-251215
-  - 分辨率、比例、时长等参数可配置
-  - 连贯性设置可开关
-  - 详细配置指南：`docs/video-generation-config-guide.md`
-  - 配置文件：`assets/video_settings.json`
-- **首尾帧连贯性**：使用前一场景的最后一帧作为下一场景的首帧
-  - 确保场景之间的视觉连贯性
-  - 避免跳跃感和画面不连续
-  - 可在配置文件中开关（默认开启）
-- **多参考图支持**（预留）：支持为每个场景使用多张参考图
-  - 当前模型不支持，但代码已预留
-  - 切换到支持模型后可立即启用
-  - 最多支持4张参考图
-- **智能参考图匹配**：根据场景描述自动匹配最相关的参考图
-  - 关键词权重机制：核心关键词优先匹配（权重7-10分）
-  - 完全匹配加分：元素名称完全包含在场景中（+15分）
-  - 智能角度选择：根据场景描述自动选择最佳角度（正面、侧面、背面等）
-  - 备选方案：未匹配时使用默认参考图，确保所有场景都有参考图
-  - 详细匹配日志：便于调试和问题排查
-- **风格一致性保证**：视频生成时使用匹配的参考图作为输入，确保角色和场景在多镜头中保持一致
-- **素材库管理**: 所有素材（剧本、参考图、视频）自动保存到对象存储
+## 配置
 
-## 最近更新
-- **2026-04-13**: 新增视频连贯性和配置系统（v2.1）
-  - 新增配置文件 `config/video_generation_config.json`，支持自定义所有视频生成参数
-  - 实现首尾帧连贯性功能，确保场景之间视觉连贯
-  - 优化视频生成逻辑，支持返回最后一帧
-  - 预留多参考图支持（需切换到支持模型）
-  - 创建配置指南文档 `docs/video-generation-config-guide.md`
-  - 增强日志输出，清晰显示连贯性状态
-- **2026-04-11**: 优化参考图匹配算法
-  - 引入关键词权重机制，提升匹配准确性
-  - 降低匹配阈值（从3分降至1分），提高匹配率
-  - 新增智能角度选择功能，根据场景描述选择最佳角度
-  - 新增备选方案，确保所有场景都有参考图可用
-  - 增强匹配日志输出，便于调试
-  - 详细优化说明参见 `docs/reference-image-optimization.md`
+- `.env`: 统一配置文件，本地和部署均使用，不提交仓库
+- `.env.example`: 可提交的配置模板
+
+示例:
+
+```env
+LLM_PROVIDER=openai
+OPENAI_API_KEY=
+OPENAI_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini
+MEDIA_PROVIDER=mock
+```
+
+## 开发原则
+
+- 节点函数保持纯 LangGraph 风格: `state -> dict`
+- 业务节点不直接依赖具体供应商 SDK
+- 供应商接入放在 `backend/src/services`
+- 默认 mock 后端必须可在 Windows conda 环境完整跑通
+- 不在仓库中保存 API Key、对象存储凭据或平台 token
+## 部署说明
+--后续会使用Linux部署，目前先在Windows本地开发，注意做好兼容性处理

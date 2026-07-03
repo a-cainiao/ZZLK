@@ -12,6 +12,8 @@ __pycache__/
 *.egg-info/
 /.env
 .env
+runtime/
+.venv/
 
 # 视频文件
 *.mp4

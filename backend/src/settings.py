@@ -1,0 +1,237 @@
+"""Environment-based application settings."""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = BACKEND_ROOT.parent
+
+
+class LLMSettings(BaseModel):
+    provider: Literal["mock", "openai", "dashscope", "volcengine", "kimi"] = "mock"
+    model: str = "doubao-seed-2-0-pro-260215"
+    base_url: str | None = "https://ark.cn-beijing.volces.com/api/v3"
+    api_key: str | None = None
+    temperature: float = 0.5
+    max_tokens: int = 2048
+
+
+class MediaSettings(BaseModel):
+    provider: Literal["mock", "dashscope", "volcengine"] = "mock"
+    output_dir: Path = Field(default=PROJECT_ROOT / "runtime" / "media")
+    public_base_url: str | None = None
+
+
+class StorageSettings(BaseModel):
+    provider: Literal["local", "mysql"] = "local"
+    database_url: str = ""
+    mysql_host: str = "127.0.0.1"
+    mysql_port: int = 3306
+    mysql_database: str = "video_agent"
+    mysql_user: str = "root"
+    mysql_password: str | None = None
+
+
+class ObjectStorageSettings(BaseModel):
+    provider: Literal["local", "oss", "s3"] = "local"
+    bucket: str = ""
+    endpoint: str = ""
+    access_key_id: str | None = None
+    access_key_secret: str | None = None
+    local_dir: Path = Field(default=PROJECT_ROOT / "runtime" / "objects")
+
+
+class RedisSettings(BaseModel):
+    url: str = "redis://localhost:6379/0"
+    enabled: bool = False
+
+
+class VideoGenerationSettings(BaseModel):
+    model: str = "doubao-seedance-1-5-pro-251215"
+    generation_mode: Literal["first_last_frame", "first_frame_only", "reference_image", "text_only"] = "first_last_frame"
+    resolution: str = "720p"
+    ratio: str = "16:9"
+    duration: int = 5
+    watermark: bool = False
+    generate_audio: bool = True
+    camera_fixed: bool = False
+    max_wait_time: int = 900
+
+
+class ImageGenerationSettings(BaseModel):
+    model: str = "doubao-seedream-5-0-260128"
+    size: str = "2K"
+    watermark: bool = False
+    reference_count: int = 4
+
+
+class WorkflowSettings(BaseModel):
+    max_retries: int = 3
+    min_quality_score: float = 0.8
+    default_duration: int = 5
+    parallel_video_workers: int = Field(default=3, ge=1, le=16)
+    wait_human_feedback: bool = False
+
+
+class AppSettings(BaseModel):
+    project_root: Path = PROJECT_ROOT
+    backend_root: Path = BACKEND_ROOT
+    llm: LLMSettings = Field(default_factory=LLMSettings)
+    media: MediaSettings = Field(default_factory=MediaSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    object_storage: ObjectStorageSettings = Field(default_factory=ObjectStorageSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
+    video: VideoGenerationSettings = Field(default_factory=VideoGenerationSettings)
+    image: ImageGenerationSettings = Field(default_factory=ImageGenerationSettings)
+    workflow: WorkflowSettings = Field(default_factory=WorkflowSettings)
+
+
+def _load_env_files() -> None:
+    load_dotenv(PROJECT_ROOT / ".env")
+    load_dotenv(BACKEND_ROOT / ".env", override=False)
+
+
+def _env_str(name: str, default: str | None = None) -> str | None:
+    value = os.getenv(name)
+    if value is None or value == "":
+        return default
+    return value
+
+
+def _env_int(name: str, default: int) -> int:
+    value = _env_str(name)
+    return int(value) if value is not None else default
+
+
+def _env_float(name: str, default: float) -> float:
+    value = _env_str(name)
+    return float(value) if value is not None else default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = _env_str(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _env_path(name: str, default: Path) -> Path:
+    value = _env_str(name)
+    path = Path(value) if value else default
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    return path
+
+
+def _llm_api_key(provider: str) -> str | None:
+    provider_env = {
+        "dashscope": "DASHSCOPE_API_KEY",
+        "volcengine": "VOLCENGINE_API_KEY",
+        "kimi": "KIMI_API_KEY",
+        "openai": "OPENAI_API_KEY",
+    }
+    return _env_str(provider_env.get(provider, "OPENAI_API_KEY")) or _env_str("OPENAI_API_KEY")
+
+
+def _llm_base_url(provider: str) -> str | None:
+    provider_env = {
+        "dashscope": "DASHSCOPE_BASE_URL",
+        "volcengine": "VOLCENGINE_BASE_URL",
+        "kimi": "KIMI_BASE_URL",
+        "openai": "OPENAI_BASE_URL",
+    }
+    default_by_provider = {
+        "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
+    }
+    env_name = provider_env.get(provider, "OPENAI_BASE_URL")
+    return _env_str(env_name) or _env_str("OPENAI_BASE_URL", default_by_provider.get(provider))
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> AppSettings:
+    _load_env_files()
+    llm_provider = _env_str("LLM_PROVIDER", "mock") or "mock"
+
+    llm = LLMSettings(
+        provider=llm_provider,
+        model=_env_str("LLM_MODEL", "doubao-seed-2-0-pro-260215"),
+        base_url=_llm_base_url(llm_provider),
+        api_key=_llm_api_key(llm_provider),
+        temperature=_env_float("LLM_TEMPERATURE", 0.5),
+        max_tokens=_env_int("LLM_MAX_TOKENS", 2048),
+    )
+
+    media = MediaSettings(
+        provider=_env_str("MEDIA_PROVIDER", "mock"),
+        output_dir=_env_path("MEDIA_OUTPUT_DIR", PROJECT_ROOT / "runtime" / "media"),
+        public_base_url=_env_str("MEDIA_PUBLIC_BASE_URL"),
+    )
+
+    storage = StorageSettings(
+        provider=_env_str("STORAGE_PROVIDER", "local"),
+        database_url=_env_str("DATABASE_URL", "") or "",
+        mysql_host=_env_str("MYSQL_HOST", "127.0.0.1") or "127.0.0.1",
+        mysql_port=_env_int("MYSQL_PORT", 3306),
+        mysql_database=_env_str("MYSQL_DATABASE", "video_agent") or "video_agent",
+        mysql_user=_env_str("MYSQL_USER", "root") or "root",
+        mysql_password=_env_str("MYSQL_PASSWORD"),
+    )
+
+    object_storage = ObjectStorageSettings(
+        provider=_env_str("OBJECT_STORAGE_PROVIDER", "local"),
+        bucket=_env_str("OBJECT_STORAGE_BUCKET", "") or "",
+        endpoint=_env_str("OBJECT_STORAGE_ENDPOINT", "") or "",
+        access_key_id=_env_str("OBJECT_STORAGE_ACCESS_KEY_ID"),
+        access_key_secret=_env_str("OBJECT_STORAGE_ACCESS_KEY_SECRET"),
+        local_dir=_env_path("OBJECT_STORAGE_LOCAL_DIR", PROJECT_ROOT / "runtime" / "objects"),
+    )
+
+    redis = RedisSettings(
+        url=_env_str("REDIS_URL", "redis://localhost:6379/0") or "redis://localhost:6379/0",
+        enabled=_env_bool("REDIS_ENABLED", False),
+    )
+
+    video = VideoGenerationSettings(
+        model=_env_str("VIDEO_MODEL", "doubao-seedance-1-5-pro-251215"),
+        generation_mode=_env_str("VIDEO_GENERATION_MODE", "first_last_frame"),
+        resolution=_env_str("VIDEO_RESOLUTION", "720p"),
+        ratio=_env_str("VIDEO_RATIO", "16:9"),
+        duration=_env_int("VIDEO_DURATION", 5),
+        watermark=_env_bool("VIDEO_WATERMARK", False),
+        generate_audio=_env_bool("VIDEO_GENERATE_AUDIO", True),
+        camera_fixed=_env_bool("VIDEO_CAMERA_FIXED", False),
+        max_wait_time=_env_int("VIDEO_MAX_WAIT_TIME", 900),
+    )
+
+    image = ImageGenerationSettings(
+        model=_env_str("IMAGE_MODEL", "doubao-seedream-5-0-260128"),
+        size=_env_str("IMAGE_SIZE", "2K"),
+        watermark=_env_bool("IMAGE_WATERMARK", False),
+        reference_count=_env_int("IMAGE_REFERENCE_COUNT", 4),
+    )
+
+    workflow = WorkflowSettings(
+        max_retries=_env_int("MAX_RETRIES", 3),
+        min_quality_score=_env_float("MIN_QUALITY_SCORE", 0.8),
+        default_duration=_env_int("DEFAULT_DURATION", _env_int("VIDEO_DURATION", 5)),
+        parallel_video_workers=_env_int("PARALLEL_VIDEO_WORKERS", 3),
+        wait_human_feedback=_env_bool("WAIT_HUMAN_FEEDBACK", False),
+    )
+
+    return AppSettings(
+        llm=llm,
+        media=media,
+        storage=storage,
+        object_storage=object_storage,
+        redis=redis,
+        video=video,
+        image=image,
+        workflow=workflow,
+    )
