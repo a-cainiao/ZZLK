@@ -1,0 +1,31 @@
+{
+  "api_key": "f310e138-1adf-485b-ba0c-b84baf739810",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+  "video_model": "doubao-seedance-1-5-pro-251215",
+  "llm_model": "doubao-seed-2-0-pro-260215",
+  "generation_mode": "first_last_frame",
+  "video_generation": {
+    "resolution": "720p",
+    "ratio": "16:9",
+    "duration": 5,
+    "watermark": false,
+    "generate_audio": true,
+    "camerafixed": false,
+    "max_wait_time": 900
+  },
+  "image_generation": {
+    "size": "2K",
+    "watermark": false,
+    "reference_count": 4
+  },
+  "quality_check": {
+    "min_score": 0.8,
+    "max_retries": 3
+  },
+  "generation_modes": {
+    "first_last_frame": "首尾帧模式：参考图生成节点生成首尾帧图片，视频生成节点使用首尾帧生成视频",
+    "reference_image": "参考图模式：参考图生成节点生成多张参考图，视频生成节点使用参考图生成视频",
+    "first_frame_only": "仅首帧模式：参考图生成节点生成首帧图片，视频生成节点使用首帧生成视频",
+    "text_only": "文生图模式：不生成参考图，视频生成节点仅使用文本生成视频"
+  }
+}
