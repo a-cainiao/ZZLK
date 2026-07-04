@@ -5,6 +5,8 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import Any
 
+from loguru import logger
+
 from graphs.loop_graph_retry import retry_loop_subgraph
 from graphs.nodes.asset_management_node import asset_management_node
 from graphs.nodes.extract_elements_node import extract_elements_node
@@ -39,6 +41,7 @@ def call_retry_loop_node(state: GlobalState) -> dict[str, Any]:
             "human_feedback": state.human_feedback,
             "target_scene_indexes": state.target_scene_indexes,
             "max_retry": state.max_retry,
+            "stage_model_config": state.model_configs.get("retry_loop"),
         }
     )
     return {
@@ -61,21 +64,32 @@ STAGE_NODE_MAP: dict[StageName, StageNode] = {
 
 def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dict[str, Any]:
     started_at = perf_counter()
-    update = node(state)
-    duration_ms = round((perf_counter() - started_at) * 1000, 2)
-    return {
-        **update,
-        "stage_status": {
-            **state.stage_status,
-            stage: StageExecution(
-                stage=stage,
-                status="success",
-                message=f"{stage} completed",
-                retry_count=state.retry_count,
-                metadata={"duration_ms": duration_ms},
-            ),
-        },
-    }
+    logger.info("阶段开始 stage={}", stage)
+    try:
+        update = node(state)
+        duration_ms = round((perf_counter() - started_at) * 1000, 2)
+        logger.info(
+            "阶段完成 stage={} duration_ms={} update_keys={}",
+            stage,
+            duration_ms,
+            ",".join(update.keys()),
+        )
+        return {
+            **update,
+            "stage_status": {
+                **state.stage_status,
+                stage: StageExecution(
+                    stage=stage,
+                    status="success",
+                    message=f"{stage} completed",
+                    retry_count=state.retry_count,
+                    metadata={"duration_ms": duration_ms},
+                ),
+            },
+        }
+    except Exception:
+        logger.exception("阶段失败 stage={} duration_ms={}", stage, round((perf_counter() - started_at) * 1000, 2))
+        raise
 
 
 def build_registered_stage_node(stage: StageName) -> StageNode:

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from graphs.state import GlobalState, StageModelConfig, StageName
 from settings import BACKEND_ROOT
 
 
@@ -52,6 +53,10 @@ def model_dump_list(items: list[Any]) -> list[dict[str, Any]]:
         elif isinstance(item, dict):
             result.append(item)
     return result
+
+
+def model_config_for_stage(state: GlobalState, stage: StageName) -> StageModelConfig | None:
+    return state.model_configs.get(stage)
 
 
 def feedback_context(items: list[Any], *, stage: str, scene_index: int | None = None) -> str:

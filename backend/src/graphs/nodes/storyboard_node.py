@@ -1,7 +1,7 @@
 """Storyboard planning node."""
 from __future__ import annotations
 
-from graphs.nodes.common import feedback_context, load_prompt
+from graphs.nodes.common import feedback_context, load_prompt, model_config_for_stage
 from graphs.state import GlobalState, StoryboardScene
 from services.json_utils import parse_json_value
 from services.llm import get_llm_service, render_prompt
@@ -24,7 +24,7 @@ def storyboard_node(state: GlobalState) -> dict:
     )
     if extra_context:
         user_prompt = f"{user_prompt}\n\n补充上下文:\n{extra_context}"
-    content = get_llm_service().invoke(
+    content = get_llm_service(model_config_for_stage(state, "storyboard")).invoke(
         system_prompt=prompt.system,
         user_prompt=user_prompt,
         purpose="storyboard",

@@ -1,7 +1,7 @@
 """Reference image generation node."""
 from __future__ import annotations
 
-from graphs.nodes.common import feedback_context, load_prompt
+from graphs.nodes.common import feedback_context, load_prompt, model_config_for_stage
 from graphs.state import GlobalState, ReferenceImageSet
 from services.assets import build_keywords, get_asset_library_service
 from services.llm import render_prompt
@@ -19,7 +19,7 @@ def _match_elements(scene_desc: str, element_names: list[str]) -> list[str]:
 
 
 def generate_ref_images_node(state: GlobalState) -> dict:
-    media = get_media_service()
+    media = get_media_service(model_config_for_stage(state, "generate_ref_images"))
     asset_service = get_asset_library_service()
     prompt = load_prompt("reference_image")
     element_names = [item.name for item in state.key_elements]

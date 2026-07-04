@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import contextvars
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
+from loguru import logger
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
 from graphs.nodes.common import feedback_context, load_prompt, model_dump_list
-from graphs.state import HumanFeedback, ProductionPlan, QualityReport, ReferenceImageSet, StoryboardScene, VideoSegment
+from graphs.state import HumanFeedback, ProductionPlan, QualityReport, ReferenceImageSet, StageModelConfig, StoryboardScene, VideoSegment
 from services.json_utils import parse_json_value
 from services.llm import get_llm_service, render_prompt
 from services.media import get_media_service
@@ -28,6 +30,7 @@ class RetryLoopState(BaseModel):
     retry_count: int = 0
     max_retry: int = 3
     is_quality_passed: bool = False
+    stage_model_config: StageModelConfig | None = None
 
 
 class RetryLoopInput(BaseModel):
@@ -38,6 +41,7 @@ class RetryLoopInput(BaseModel):
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
     target_scene_indexes: list[int] = Field(default_factory=list)
     max_retry: int = 3
+    stage_model_config: StageModelConfig | None = None
 
 
 class RetryLoopOutput(BaseModel):
@@ -51,7 +55,7 @@ def _reference_by_scene(references: list[ReferenceImageSet]) -> dict[int, Refere
 
 
 def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
-    media = get_media_service()
+    media = get_media_service(state.stage_model_config)
     settings = get_settings().workflow
     refs = _reference_by_scene(state.reference_images)
     failed = set(state.quality_report.failed_scene_indexes)
@@ -76,6 +80,16 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
             generation_plan.append((scene, first_frame_url))
         else:
             previous_last_frame_url = previous_segments[scene.scene_index].last_frame_url
+
+    logger.info(
+        "视频生成计划 scenes={} regenerate={} retry_count={} requested={} failed={} parallel_workers={}",
+        len(scenes),
+        [scene.scene_index for scene, _ in generation_plan],
+        state.retry_count,
+        sorted(requested),
+        sorted(failed),
+        settings.parallel_video_workers,
+    )
 
     def generate_one(scene: StoryboardScene, first_frame_url: str | None) -> VideoSegment:
         ref = refs.get(scene.scene_index)
@@ -114,7 +128,7 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         max_workers = min(settings.parallel_video_workers, len(generation_plan))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {
-                executor.submit(generate_one, scene, first_frame_url): scene.scene_index
+                executor.submit(contextvars.copy_context().run, generate_one, scene, first_frame_url): scene.scene_index
                 for scene, first_frame_url in generation_plan
             }
             for future in as_completed(futures):
@@ -130,6 +144,7 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         for scene in scenes
         if scene.scene_index in generated or scene.scene_index in previous_segments
     ]
+    logger.info("视频生成完成 segments={} generated={}", len(next_segments), sorted(generated.keys()))
 
     return {"video_segments": next_segments}
 
@@ -147,6 +162,7 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
             details=f"缺少视频片段: {missing}",
             failed_scene_indexes=missing,
         )
+        logger.warning("质检失败 missing_segments={}", missing)
         return {"quality_report": report, "is_quality_passed": False}
 
     prompt = load_prompt("quality_check")
@@ -159,7 +175,7 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
         prompt.user,
         prompt_values,
     )
-    content = get_llm_service().invoke(
+    content = get_llm_service(state.stage_model_config).invoke(
         system_prompt=render_prompt(prompt.system, prompt_values),
         user_prompt=user_prompt,
         purpose="quality",
@@ -180,18 +196,28 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
         details=str(raw_report.get("details", "")),
         failed_scene_indexes=[int(item) for item in failed_scene_indexes if str(item).isdigit()],
     )
+    logger.info(
+        "质检完成 score={} passed={} failed_scene_indexes={}",
+        report.overall_score,
+        report.is_passed,
+        report.failed_scene_indexes,
+    )
     return {"quality_report": report, "is_quality_passed": is_passed}
 
 
 def increment_retry_count(state: RetryLoopState) -> dict:
+    logger.info("重试次数递增 next_retry_count={}", state.retry_count + 1)
     return {"retry_count": state.retry_count + 1}
 
 
 def should_continue_retry(state: RetryLoopState) -> str:
     if state.is_quality_passed:
+        logger.info("重试判断 decision=passed retry_count={}", state.retry_count)
         return "passed"
     if state.retry_count < state.max_retry:
+        logger.info("重试判断 decision=retry retry_count={} max_retry={}", state.retry_count, state.max_retry)
         return "retry"
+    logger.info("重试判断 decision=stop retry_count={} max_retry={}", state.retry_count, state.max_retry)
     return "stop"
 
 

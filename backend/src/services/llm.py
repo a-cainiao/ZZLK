@@ -1,13 +1,17 @@
-"""LLM adapter with mock and OpenAI-compatible modes."""
+"""Unified LLM adapter entrypoint."""
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from jinja2 import Template
-from langchain_core.messages import HumanMessage, SystemMessage
+from loguru import logger
+from pydantic import BaseModel
 
-from settings import get_settings
+from services.llm_providers.base import BaseLLMProvider
+from services.llm_providers.mock_provider import MockLLMProvider
+from services.llm_providers.openai_compatible_provider import OpenAICompatibleLLMProvider
+from services.llm_providers.volcengine_provider import VolcEngineArkLLMProvider
+from settings import LLMSettings, _llm_api_key, _llm_base_url, get_settings
 
 
 def render_prompt(template: str, values: dict[str, Any]) -> str:
@@ -15,94 +19,87 @@ def render_prompt(template: str, values: dict[str, Any]) -> str:
 
 
 class LLMService:
-    def __init__(self) -> None:
-        self.settings = get_settings().llm
-        self._client: Any | None = None
+    def __init__(self, overrides: Any | None = None) -> None:
+        self.settings = merge_llm_settings(overrides)
+        self._provider = build_llm_provider(self.settings)
 
     def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> str:
-        if self.settings.provider == "mock":
-            return self._mock_response(user_prompt=user_prompt, purpose=purpose)
-
-        if not self.settings.api_key:
-            raise RuntimeError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")
-
-        if self._client is None:
-            from langchain_openai import ChatOpenAI
-
-            self._client = ChatOpenAI(
-                model=self.settings.model,
-                api_key=self.settings.api_key,
-                base_url=self.settings.base_url,
-                temperature=self.settings.temperature,
-                max_tokens=self.settings.max_tokens,
-            )
-
-        response = self._client.invoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ]
+        logger.info(
+            "LLM 调用开始 provider={} model={} purpose={} system_len={} user_len={}",
+            self.settings.provider,
+            self.settings.model,
+            purpose,
+            len(system_prompt),
+            len(user_prompt),
         )
-        content = response.content
-        if isinstance(content, str):
-            return content
-        return json.dumps(content, ensure_ascii=False)
+        if self.settings.provider != "mock" and not self.settings.api_key:
+            env_name = api_key_env_name(self.settings.provider)
+            raise RuntimeError(f"{env_name} is required when LLM_PROVIDER={self.settings.provider}")
 
-    def _mock_response(self, *, user_prompt: str, purpose: str) -> str:
-        if purpose == "script":
-            return (
-                "清晨，城市天际线被第一缕阳光照亮。镜头掠过街道、行人和正在启动的店铺，"
-                "旁白讲述这座城市从夜色中醒来。随后画面切到地铁、办公室和街边咖啡，展现"
-                "高效而温暖的生活节奏。傍晚，灯光逐一点亮，主角站在观景平台回望城市，"
-                "旁白收束：每一次出发，都让城市更有光。"
-            )
-        if purpose == "elements":
-            return json.dumps(
-                [
-                    {"type": "scene", "name": "城市天际线", "description": "清晨日光中的现代城市高楼"},
-                    {"type": "scene", "name": "繁忙街道", "description": "行人、店铺、车辆交织的城市街道"},
-                    {"type": "role", "name": "城市青年", "description": "自信、温和、现代感的年轻人"},
-                ],
-                ensure_ascii=False,
-            )
-        if purpose == "storyboard":
-            return json.dumps(
-                [
-                    {
-                        "scene_index": 1,
-                        "description": "清晨城市天际线被阳光照亮，镜头缓慢推进。",
-                        "duration": 5,
-                        "shot_type": "远景",
-                        "camera_movement": "推镜头",
-                    },
-                    {
-                        "scene_index": 2,
-                        "description": "街道逐渐热闹，行人和店铺形成有序节奏。",
-                        "duration": 5,
-                        "shot_type": "中景",
-                        "camera_movement": "跟镜头",
-                    },
-                    {
-                        "scene_index": 3,
-                        "description": "夜幕降临，城市灯光亮起，主角回望城市。",
-                        "duration": 5,
-                        "shot_type": "近景",
-                        "camera_movement": "拉镜头",
-                    },
-                ],
-                ensure_ascii=False,
-            )
-        if purpose == "quality":
-            return json.dumps(
-                {
-                    "overall_score": 0.9,
-                    "is_passed": True,
-                    "details": "mock 模式下所有片段生成完整，分镜数量与视频片段数量一致。",
-                },
-                ensure_ascii=False,
-            )
-        return ""
+        content = self._provider.invoke(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            purpose=purpose,
+        )
+        logger.info(
+            "LLM 响应完成 provider={} model={} purpose={} response_len={}",
+            self.settings.provider,
+            self.settings.model,
+            purpose,
+            len(content),
+        )
+        return content
 
 
-def get_llm_service() -> LLMService:
-    return LLMService()
+def api_key_env_name(provider: str) -> str:
+    provider_env = {
+        "dashscope": "DASHSCOPE_API_KEY",
+        "volcengine": "VOLCENGINE_API_KEY or ARK_API_KEY",
+        "kimi": "KIMI_API_KEY",
+        "openai": "OPENAI_API_KEY",
+    }
+    return provider_env.get(provider, "provider-specific API key")
+
+
+def build_llm_provider(settings: LLMSettings) -> BaseLLMProvider:
+    if settings.provider == "mock":
+        return MockLLMProvider(settings)
+    if settings.provider == "volcengine":
+        return VolcEngineArkLLMProvider(settings)
+    return OpenAICompatibleLLMProvider(settings)
+
+
+def merge_llm_settings(overrides: Any | None = None) -> LLMSettings:
+    base = get_settings().llm
+    if overrides is None:
+        return base
+
+    if isinstance(overrides, BaseModel):
+        override_data = overrides.model_dump(exclude_none=True)
+    elif isinstance(overrides, dict):
+        override_data = {key: value for key, value in overrides.items() if value is not None}
+    else:
+        override_data = {}
+
+    llm_override_keys = {"provider", "model", "base_url", "api_key", "temperature", "max_tokens"}
+    data = {key: value for key, value in override_data.items() if key in llm_override_keys}
+    if not data:
+        return base
+
+    provider = data.get("provider", base.provider)
+    if provider != base.provider:
+        base = LLMSettings(
+            provider=provider,
+            model=data.get("model") or base.model,
+            base_url=data.get("base_url") or _llm_base_url(provider),
+            api_key=data.get("api_key") or _llm_api_key(provider),
+            temperature=data.get("temperature", base.temperature),
+            max_tokens=data.get("max_tokens", base.max_tokens),
+        )
+        data = {key: value for key, value in data.items() if key != "provider"}
+
+    return base.model_copy(update=data)
+
+
+def get_llm_service(overrides: Any | None = None) -> LLMService:
+    return LLMService(overrides)

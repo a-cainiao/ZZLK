@@ -17,7 +17,7 @@ PROJECT_ROOT = BACKEND_ROOT.parent
 class LLMSettings(BaseModel):
     provider: Literal["mock", "openai", "dashscope", "volcengine", "kimi"] = "mock"
     model: str = "doubao-seed-2-0-pro-260215"
-    base_url: str | None = "https://ark.cn-beijing.volces.com/api/v3"
+    base_url: str | None = None
     api_key: str | None = None
     temperature: float = 0.5
     max_tokens: int = 2048
@@ -51,6 +51,14 @@ class ObjectStorageSettings(BaseModel):
 class RedisSettings(BaseModel):
     url: str = "redis://localhost:6379/0"
     enabled: bool = False
+
+
+class LoggingSettings(BaseModel):
+    level: str = "INFO"
+    dir: Path = Field(default=PROJECT_ROOT / "runtime" / "logs")
+    to_file: bool = True
+    max_bytes: int = 10 * 1024 * 1024
+    backup_count: int = 5
 
 
 class VideoGenerationSettings(BaseModel):
@@ -88,6 +96,7 @@ class AppSettings(BaseModel):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     object_storage: ObjectStorageSettings = Field(default_factory=ObjectStorageSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
+    logging: LoggingSettings = Field(default_factory=LoggingSettings)
     video: VideoGenerationSettings = Field(default_factory=VideoGenerationSettings)
     image: ImageGenerationSettings = Field(default_factory=ImageGenerationSettings)
     workflow: WorkflowSettings = Field(default_factory=WorkflowSettings)
@@ -137,7 +146,11 @@ def _llm_api_key(provider: str) -> str | None:
         "kimi": "KIMI_API_KEY",
         "openai": "OPENAI_API_KEY",
     }
-    return _env_str(provider_env.get(provider, "OPENAI_API_KEY")) or _env_str("OPENAI_API_KEY")
+    env_name = provider_env.get(provider)
+    value = _env_str(env_name) if env_name else None
+    if provider == "volcengine":
+        return value or _env_str("ARK_API_KEY")
+    return value
 
 
 def _llm_base_url(provider: str) -> str | None:
@@ -149,9 +162,10 @@ def _llm_base_url(provider: str) -> str | None:
     }
     default_by_provider = {
         "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
+        "openai": "https://api.openai.com/v1",
     }
-    env_name = provider_env.get(provider, "OPENAI_BASE_URL")
-    return _env_str(env_name) or _env_str("OPENAI_BASE_URL", default_by_provider.get(provider))
+    env_name = provider_env.get(provider)
+    return _env_str(env_name, default_by_provider.get(provider)) if env_name else None
 
 
 @lru_cache(maxsize=1)
@@ -198,6 +212,14 @@ def get_settings() -> AppSettings:
         enabled=_env_bool("REDIS_ENABLED", False),
     )
 
+    logging_settings = LoggingSettings(
+        level=_env_str("LOG_LEVEL", "INFO") or "INFO",
+        dir=_env_path("LOG_DIR", PROJECT_ROOT / "runtime" / "logs"),
+        to_file=_env_bool("LOG_TO_FILE", True),
+        max_bytes=_env_int("LOG_MAX_BYTES", 10 * 1024 * 1024),
+        backup_count=_env_int("LOG_BACKUP_COUNT", 5),
+    )
+
     video = VideoGenerationSettings(
         model=_env_str("VIDEO_MODEL", "doubao-seedance-1-5-pro-251215"),
         generation_mode=_env_str("VIDEO_GENERATION_MODE", "first_last_frame"),
@@ -231,6 +253,7 @@ def get_settings() -> AppSettings:
         storage=storage,
         object_storage=object_storage,
         redis=redis,
+        logging=logging_settings,
         video=video,
         image=image,
         workflow=workflow,

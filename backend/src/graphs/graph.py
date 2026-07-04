@@ -1,6 +1,7 @@
 """Main LangGraph workflow."""
 from __future__ import annotations
 
+from loguru import logger
 from langgraph.graph import END, StateGraph
 
 from graphs.stages import WORKFLOW_STAGE_ORDER, build_registered_stage_node
@@ -19,6 +20,14 @@ def init_workflow_node(state: GlobalState) -> dict:
     available_assets = get_asset_library_service().load_assets(
         library_path=state.asset_library_path,
         uploaded_assets=uploaded_assets,
+    )
+    logger.info(
+        "工作流初始化完成 user_request_len={} has_asset_library_path={} uploaded_assets={} available_assets={} feedback_items={}",
+        len(state.user_request),
+        bool(state.asset_library_path),
+        len(uploaded_assets),
+        len(available_assets),
+        len(state.human_feedback),
     )
     return {
         "max_retry": get_settings().workflow.max_retries,

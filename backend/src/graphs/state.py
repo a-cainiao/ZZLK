@@ -64,6 +64,18 @@ class HumanFeedback(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class StageModelConfig(BaseModel):
+    provider: Literal["mock", "openai", "dashscope", "volcengine", "kimi"] | None = None
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    image_model: str | None = None
+    video_model: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class StageExecution(BaseModel):
     stage: StageName
     status: Literal["pending", "running", "success", "failed", "waiting_feedback", "skipped"] = "pending"
@@ -125,6 +137,7 @@ class GlobalState(BaseModel):
     uploaded_assets: list[AssetItem] = Field(default_factory=list)
     available_assets: list[AssetItem] = Field(default_factory=list)
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
+    model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
     target_scene_indexes: list[int] = Field(default_factory=list)
     resume_from_stage: StageName | None = None
     stage_status: dict[str, StageExecution] = Field(default_factory=dict)
@@ -148,6 +161,7 @@ class GraphInput(BaseModel):
     asset_library_path: str = Field(default="", description="本地素材库目录或 manifest 路径")
     uploaded_assets: list[AssetItem] = Field(default_factory=list, description="手动上传或注册的素材")
     human_feedback: list[HumanFeedback] = Field(default_factory=list, description="人类反馈式阶段指令")
+    model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict, description="按节点覆盖模型配置")
     resume_from_stage: StageName | None = Field(default=None, description="用于阶段重跑的起始节点")
     target_scene_indexes: list[int] = Field(default_factory=list, description="阶段重跑时限定处理的分镜")
 

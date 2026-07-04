@@ -13,6 +13,8 @@ __pycache__/
 *.egg-info/
 /.env
 .env
+
+# 本地运行产物：中间素材、参考图、视频片段、最终视频、对象存储临时文件
 runtime/
 .venv/
 

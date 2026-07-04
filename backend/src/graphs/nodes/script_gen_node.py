@@ -1,7 +1,7 @@
 """Script generation node."""
 from __future__ import annotations
 
-from graphs.nodes.common import feedback_context, load_prompt
+from graphs.nodes.common import feedback_context, load_prompt, model_config_for_stage
 from graphs.state import GlobalState
 from services.llm import get_llm_service, render_prompt
 
@@ -21,7 +21,7 @@ def script_gen_node(state: GlobalState) -> dict:
     user_prompt = render_prompt(prompt.user, {"user_request": state.user_request})
     if extra_context:
         user_prompt = f"{user_prompt}\n\n补充上下文:\n{extra_context}"
-    script = get_llm_service().invoke(
+    script = get_llm_service(model_config_for_stage(state, "script_gen")).invoke(
         system_prompt=prompt.system,
         user_prompt=user_prompt,
         purpose="script",

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
 from graphs.state import AssetItem, AssetMatch
 from settings import PROJECT_ROOT
 
@@ -134,9 +135,18 @@ class AssetLibraryService:
                 assets.extend(self._load_manifest(path))
             elif path.exists() and path.is_dir():
                 assets.extend(self._scan_directory(path))
+            else:
+                logger.warning("素材库路径不存在 path={}", path)
 
         assets.extend(uploaded_assets or [])
-        return self._dedupe_assets(assets)
+        deduped = self._dedupe_assets(assets)
+        logger.info(
+            "素材加载完成 has_library_path={} uploaded_assets={} resolved_assets={}",
+            bool(library_path),
+            len(uploaded_assets or []),
+            len(deduped),
+        )
+        return deduped
 
     def _load_manifest(self, path: Path) -> list[AssetItem]:
         raw = _load_json(path)

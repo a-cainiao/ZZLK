@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import logging
 import os
 import sys
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
+from loguru import logger
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,17 +19,13 @@ from pydantic import BaseModel, Field
 
 from graphs.graph import init_workflow_node, main_graph
 from graphs.stages import WORKFLOW_STAGE_ORDER, STAGE_NODE_MAP, run_stage_node
-from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanFeedback, StageName
+from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanFeedback, StageModelConfig, StageName
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
+from services.logging_utils import configure_logging, reset_run_id, set_run_id
+from services.storage import check_mysql, check_redis
 from settings import get_settings
 
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-)
-logger = logging.getLogger(__name__)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -45,6 +42,19 @@ class StageRerunRequest(BaseModel):
     stage: StageName = Field(..., description="从哪个阶段开始重跑")
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
     target_scene_indexes: list[int] = Field(default_factory=list)
+    model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
+    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 script/storyboard")
+    stage_input: dict[str, Any] = Field(default_factory=dict, description="本次节点运行的显式入参，会覆盖 state")
+
+
+class StageRunRequest(BaseModel):
+    state: dict[str, Any] = Field(default_factory=dict, description="当前工作流状态，首次运行可传 GraphInput")
+    stage: StageName = Field(..., description="只执行这一个节点")
+    human_feedback: list[HumanFeedback] = Field(default_factory=list)
+    target_scene_indexes: list[int] = Field(default_factory=list)
+    model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
+    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 script/storyboard")
+    stage_input: dict[str, Any] = Field(default_factory=dict, description="本次节点运行的显式入参，会覆盖 state")
 
 
 class AssetRegisterRequest(BaseModel):
@@ -58,7 +68,9 @@ class GraphService:
 
     async def run(self, payload: dict[str, Any], *, run_id: str | None = None) -> dict[str, Any]:
         run_id = run_id or uuid4().hex
-        logger.info("starting workflow run_id=%s", run_id)
+        token = set_run_id(run_id)
+        started_at = perf_counter()
+        logger.info("工作流开始")
         try:
             result = await main_graph.ainvoke(
                 payload,
@@ -67,51 +79,105 @@ class GraphService:
             result = to_plain_data(result)
             if isinstance(result, dict):
                 result["run_id"] = run_id
+                logger.info(
+                    "工作流完成 duration_ms={} final_video={} quality_passed={}",
+                    round((perf_counter() - started_at) * 1000, 2),
+                    bool(result.get("final_video_url")),
+                    (result.get("quality_report") or {}).get("is_passed"),
+                )
             return result
         finally:
             self.running_tasks.pop(run_id, None)
+            reset_run_id(token)
 
     async def stream(self, payload: dict[str, Any], *, run_id: str | None = None):
         run_id = run_id or uuid4().hex
-        async for event in main_graph.astream(
-            payload,
-            config={"configurable": {"thread_id": run_id}},
-            stream_mode="updates",
-        ):
-            yield f"event: message\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+        token = set_run_id(run_id)
+        started_at = perf_counter()
+        logger.info("流式工作流开始")
+        try:
+            async for event in main_graph.astream(
+                payload,
+                config={"configurable": {"thread_id": run_id}},
+                stream_mode="updates",
+            ):
+                if isinstance(event, dict):
+                    logger.info("流式事件 nodes={}", ",".join(event.keys()))
+                yield f"event: message\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+            logger.info("流式工作流完成 duration_ms={}", round((perf_counter() - started_at) * 1000, 2))
+        finally:
+            reset_run_id(token)
 
     async def rerun_from_stage(self, request: StageRerunRequest, *, run_id: str | None = None) -> dict[str, Any]:
         run_id = run_id or uuid4().hex
-        state_payload = request.state
-        if isinstance(request.state.get("items"), dict):
-            state_payload = request.state["items"]
-        elif isinstance(request.state.get("asset_library"), dict) and isinstance(request.state["asset_library"].get("items"), dict):
-            state_payload = request.state["asset_library"]["items"]
-        state = GlobalState.model_validate(
-            {
-                **state_payload,
-                "resume_from_stage": request.stage,
-                "human_feedback": [
-                    *state_payload.get("human_feedback", []),
-                    *[item.model_dump() for item in request.human_feedback],
-                ],
-                "target_scene_indexes": request.target_scene_indexes or state_payload.get("target_scene_indexes", []),
-            }
-        )
+        token = set_run_id(run_id)
+        started_at = perf_counter()
+        logger.info("阶段重跑开始 stage={}", request.stage)
+        try:
+            state = _build_state(
+                request.state,
+                human_feedback=request.human_feedback,
+                target_scene_indexes=request.target_scene_indexes,
+                model_configs=request.model_configs,
+                state_patch=request.state_patch,
+                stage_input=request.stage_input,
+                resume_from_stage=request.stage,
+            )
 
-        init_update = init_workflow_node(state)
-        state = _merge_state(state, init_update)
-        if request.stage == "init":
-            start_index = 0
-        else:
-            start_index = WORKFLOW_STAGE_ORDER.index(request.stage)
-        for stage in WORKFLOW_STAGE_ORDER[start_index:]:
-            update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
-            state = _merge_state(state, update)
+            init_update = init_workflow_node(state)
+            state = _merge_state(state, init_update)
+            if request.stage == "init":
+                start_index = 0
+            else:
+                start_index = WORKFLOW_STAGE_ORDER.index(request.stage)
+            for stage in WORKFLOW_STAGE_ORDER[start_index:]:
+                update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
+                state = _merge_state(state, update)
 
-        result = to_plain_data(state.model_dump())
-        result["run_id"] = run_id
-        return result
+            result = to_plain_data(state.model_dump())
+            result["run_id"] = run_id
+            logger.info(
+                "阶段重跑完成 duration_ms={} final_video={} quality_passed={}",
+                round((perf_counter() - started_at) * 1000, 2),
+                bool(result.get("final_video_url")),
+                (result.get("quality_report") or {}).get("is_passed"),
+            )
+            return result
+        finally:
+            reset_run_id(token)
+
+    async def run_single_stage(self, request: StageRunRequest, *, run_id: str | None = None) -> dict[str, Any]:
+        run_id = run_id or uuid4().hex
+        token = set_run_id(run_id)
+        started_at = perf_counter()
+        logger.info("单节点运行开始 stage={}", request.stage)
+        try:
+            state = _build_state(
+                request.state,
+                human_feedback=request.human_feedback,
+                target_scene_indexes=request.target_scene_indexes,
+                model_configs=request.model_configs,
+                state_patch=request.state_patch,
+                stage_input=request.stage_input,
+            )
+            init_update = init_workflow_node(state)
+            state = _merge_state(state, init_update)
+
+            if request.stage != "init":
+                update = run_stage_node(request.stage, STAGE_NODE_MAP[request.stage], state)
+                state = _merge_state(state, update)
+
+            result = to_plain_data(state.model_dump())
+            result["run_id"] = run_id
+            logger.info(
+                "单节点运行完成 stage={} duration_ms={} update_keys={}",
+                request.stage,
+                round((perf_counter() - started_at) * 1000, 2),
+                ",".join(result.keys()),
+            )
+            return result
+        finally:
+            reset_run_id(token)
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         task = self.running_tasks.get(run_id)
@@ -125,6 +191,13 @@ class GraphService:
 
 service = GraphService()
 settings = get_settings()
+configure_logging(
+    level=settings.logging.level,
+    log_dir=settings.logging.dir,
+    to_file=settings.logging.to_file,
+    max_bytes=settings.logging.max_bytes,
+    backup_count=settings.logging.backup_count,
+)
 app = FastAPI(title="Video Agent Workflow")
 
 _cors_origins = [
@@ -141,18 +214,106 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    started_at = perf_counter()
+    run_id = request.headers.get(HEADER_X_RUN_ID) or "-"
+    token = set_run_id(run_id)
+    try:
+        response = await call_next(request)
+        logger.info(
+            "HTTP 请求完成 method={} path={} status={} duration_ms={}",
+            request.method,
+            request.url.path,
+            response.status_code,
+            round((perf_counter() - started_at) * 1000, 2),
+        )
+        return response
+    except Exception:
+        logger.exception(
+            "HTTP 请求失败 method={} path={} duration_ms={}",
+            request.method,
+            request.url.path,
+            round((perf_counter() - started_at) * 1000, 2),
+        )
+        raise
+    finally:
+        reset_run_id(token)
+
+
 def _merge_state(state: GlobalState, update: dict[str, Any]) -> GlobalState:
     data = state.model_dump()
     data.update(to_plain_data(update))
     return GlobalState.model_validate(data)
 
 
+def _extract_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    if "user_request" in payload:
+        return payload
+    if isinstance(payload.get("items"), dict):
+        return payload["items"]
+    if isinstance(payload.get("asset_library"), dict) and isinstance(payload["asset_library"].get("items"), dict):
+        return payload["asset_library"]["items"]
+    return payload
+
+
+def _build_state(
+    payload: dict[str, Any],
+    *,
+    human_feedback: list[HumanFeedback] | None = None,
+    target_scene_indexes: list[int] | None = None,
+    model_configs: dict[StageName, StageModelConfig] | None = None,
+    state_patch: dict[str, Any] | None = None,
+    stage_input: dict[str, Any] | None = None,
+    resume_from_stage: StageName | None = None,
+) -> GlobalState:
+    stage_input = stage_input or {}
+    state_payload = {
+        **_extract_state_payload(payload),
+        **(state_patch or {}),
+        **stage_input,
+    }
+    if not state_payload.get("user_request"):
+        state_payload["user_request"] = (
+            stage_input.get("user_request")
+            or stage_input.get("request")
+            or state_payload.get("script")
+            or "单节点运行"
+        )
+    feedback_items = [
+        *state_payload.get("human_feedback", []),
+        *[item.model_dump() for item in human_feedback or []],
+    ]
+    merged_model_configs = {
+        **state_payload.get("model_configs", {}),
+        **to_plain_data(model_configs or {}),
+    }
+    state_payload.update(
+        {
+            "human_feedback": feedback_items,
+            "model_configs": merged_model_configs,
+            "target_scene_indexes": target_scene_indexes or state_payload.get("target_scene_indexes", []),
+        }
+    )
+    if resume_from_stage:
+        state_payload["resume_from_stage"] = resume_from_stage
+    return GlobalState.model_validate(state_payload)
+
+
 @app.post("/run")
 async def http_run(request: Request) -> dict[str, Any]:
     run_id = request.headers.get(HEADER_X_RUN_ID) or uuid4().hex
+    token = set_run_id(run_id)
     try:
         payload = await request.json()
-        GraphInput.model_validate(payload)
+        graph_input = GraphInput.model_validate(payload)
+        logger.info(
+            "收到完整运行请求 user_request_len={} has_asset_library_path={} uploaded_assets={} feedback_items={}",
+            len(graph_input.user_request),
+            bool(graph_input.asset_library_path),
+            len(graph_input.uploaded_assets),
+            len(graph_input.human_feedback),
+        )
         task = asyncio.create_task(service.run(payload, run_id=run_id))
         service.running_tasks[run_id] = task
         return await asyncio.wait_for(task, timeout=TIMEOUT_SECONDS)
@@ -162,37 +323,81 @@ async def http_run(request: Request) -> dict[str, Any]:
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail="invalid JSON body") from exc
     except Exception as exc:
-        logger.exception("workflow failed run_id=%s", run_id)
+        logger.exception("工作流失败 run_id={}", run_id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        reset_run_id(token)
 
 
 @app.post("/stream_run")
 async def http_stream_run(request: Request):
     run_id = request.headers.get(HEADER_X_RUN_ID) or uuid4().hex
+    token = set_run_id(run_id)
     try:
         payload = await request.json()
-        GraphInput.model_validate(payload)
+        graph_input = GraphInput.model_validate(payload)
+        logger.info("收到流式运行请求 user_request_len={}", len(graph_input.user_request))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail="invalid JSON body") from exc
+    finally:
+        reset_run_id(token)
     return StreamingResponse(service.stream(payload, run_id=run_id), media_type="text/event-stream")
 
 
 @app.post("/cancel/{run_id}")
 async def http_cancel(run_id: str) -> dict[str, Any]:
-    return service.cancel(run_id)
+    token = set_run_id(run_id)
+    try:
+        result = service.cancel(run_id)
+        logger.info("收到取消请求 status={}", result["status"])
+        return result
+    finally:
+        reset_run_id(token)
 
 
 @app.post("/rerun_stage")
 async def http_rerun_stage(request: Request) -> dict[str, Any]:
     run_id = request.headers.get(HEADER_X_RUN_ID) or uuid4().hex
+    token = set_run_id(run_id)
     try:
         payload = StageRerunRequest.model_validate(await request.json())
+        logger.info(
+            "收到阶段重跑请求 stage={} feedback_items={} target_scene_indexes={}",
+            payload.stage,
+            len(payload.human_feedback),
+            payload.target_scene_indexes,
+        )
         return await service.rerun_from_stage(payload, run_id=run_id)
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail="invalid JSON body") from exc
     except Exception as exc:
-        logger.exception("stage rerun failed run_id=%s", run_id)
+        logger.exception("阶段重跑失败 run_id={}", run_id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        reset_run_id(token)
+
+
+@app.post("/run_stage")
+async def http_run_stage(request: Request) -> dict[str, Any]:
+    run_id = request.headers.get(HEADER_X_RUN_ID) or uuid4().hex
+    token = set_run_id(run_id)
+    try:
+        payload = StageRunRequest.model_validate(await request.json())
+        logger.info(
+            "收到单节点运行请求 stage={} feedback_items={} target_scene_indexes={} model_config_stages={}",
+            payload.stage,
+            len(payload.human_feedback),
+            payload.target_scene_indexes,
+            list(payload.model_configs.keys()),
+        )
+        return await service.run_single_stage(payload, run_id=run_id)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="invalid JSON body") from exc
+    except Exception as exc:
+        logger.exception("单节点运行失败 run_id={}", run_id)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        reset_run_id(token)
 
 
 @app.post("/assets/register")
@@ -201,12 +406,26 @@ async def http_register_assets(payload: AssetRegisterRequest) -> dict[str, Any]:
         library_path=payload.asset_library_path,
         uploaded_assets=payload.uploaded_assets,
     )
+    logger.info(
+        "素材注册完成 has_asset_library_path={} uploaded_assets={} resolved_assets={}",
+        bool(payload.asset_library_path),
+        len(payload.uploaded_assets),
+        len(assets),
+    )
     return {"assets": [item.model_dump() for item in assets], "count": len(assets)}
 
 
 @app.get("/health")
-async def health_check() -> dict[str, str]:
-    return {"status": "ok", "llm_provider": settings.llm.provider}
+async def health_check() -> dict[str, Any]:
+    mysql_status = check_mysql()
+    redis_status = check_redis()
+    return {
+        "status": "ok",
+        "llm_provider": settings.llm.provider,
+        "storage_provider": settings.storage.provider,
+        "mysql": mysql_status,
+        "redis": redis_status,
+    }
 
 
 @app.get("/graph_parameter")
