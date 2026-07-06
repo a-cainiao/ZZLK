@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from graphs.graph import init_workflow_node, main_graph
-from graphs.stages import WORKFLOW_STAGE_ORDER, STAGE_NODE_MAP, run_stage_node
+from graphs.stages import WORKFLOW_STAGE_ORDER, STAGE_NODE_MAP, StageExecutionError, run_stage_node
 from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanFeedback, StageModelConfig, StageName
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
@@ -86,6 +86,9 @@ class GraphService:
                     (result.get("quality_report") or {}).get("is_passed"),
                 )
             return result
+        except StageExecutionError as exc:
+            logger.warning("工作流阶段失败 run_id={} stage={}", run_id, exc.execution.stage)
+            return _failure_result(run_id=run_id, stage_error=exc)
         finally:
             self.running_tasks.pop(run_id, None)
             reset_run_id(token)
@@ -131,8 +134,15 @@ class GraphService:
             else:
                 start_index = WORKFLOW_STAGE_ORDER.index(request.stage)
             for stage in WORKFLOW_STAGE_ORDER[start_index:]:
-                update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
-                state = _merge_state(state, update)
+                try:
+                    update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
+                    state = _merge_state(state, update)
+                except StageExecutionError as exc:
+                    state = _merge_state(state, {"stage_status": exc.stage_status})
+                    result = to_plain_data(state.model_dump())
+                    result["run_id"] = run_id
+                    result["error"] = str(exc)
+                    return result
 
             result = to_plain_data(state.model_dump())
             result["run_id"] = run_id
@@ -164,8 +174,15 @@ class GraphService:
             state = _merge_state(state, init_update)
 
             if request.stage != "init":
-                update = run_stage_node(request.stage, STAGE_NODE_MAP[request.stage], state)
-                state = _merge_state(state, update)
+                try:
+                    update = run_stage_node(request.stage, STAGE_NODE_MAP[request.stage], state)
+                    state = _merge_state(state, update)
+                except StageExecutionError as exc:
+                    state = _merge_state(state, {"stage_status": exc.stage_status})
+                    result = to_plain_data(state.model_dump())
+                    result["run_id"] = run_id
+                    result["error"] = str(exc)
+                    return result
 
             result = to_plain_data(state.model_dump())
             result["run_id"] = run_id
@@ -245,6 +262,22 @@ def _merge_state(state: GlobalState, update: dict[str, Any]) -> GlobalState:
     data = state.model_dump()
     data.update(to_plain_data(update))
     return GlobalState.model_validate(data)
+
+
+def _failure_result(*, run_id: str, stage_error: StageExecutionError) -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "final_video_url": "",
+        "quality_report": {
+            "overall_score": 0.0,
+            "is_passed": False,
+            "details": str(stage_error),
+            "failed_scene_indexes": [],
+        },
+        "asset_library": {},
+        "stage_status": to_plain_data(stage_error.stage_status),
+        "error": str(stage_error),
+    }
 
 
 def _extract_state_payload(payload: dict[str, Any]) -> dict[str, Any]:

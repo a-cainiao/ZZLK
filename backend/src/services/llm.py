@@ -5,12 +5,14 @@ from typing import Any
 
 from jinja2 import Template
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from services.llm_providers.base import BaseLLMProvider
 from services.llm_providers.mock_provider import MockLLMProvider
 from services.llm_providers.openai_compatible_provider import OpenAICompatibleLLMProvider
 from services.llm_providers.volcengine_provider import VolcEngineArkLLMProvider
+from services.json_utils import parse_json_strict
+from services.llm_types import LLMRawResult, LLMStructuredParseError
 from settings import LLMSettings, _llm_api_key, _llm_base_url, get_settings
 
 
@@ -23,7 +25,7 @@ class LLMService:
         self.settings = merge_llm_settings(overrides)
         self._provider = build_llm_provider(self.settings)
 
-    def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> str:
+    def invoke_raw(self, *, system_prompt: str, user_prompt: str, purpose: str) -> LLMRawResult:
         logger.info(
             "LLM 调用开始 provider={} model={} purpose={} system_len={} user_len={}",
             self.settings.provider,
@@ -36,19 +38,70 @@ class LLMService:
             env_name = api_key_env_name(self.settings.provider)
             raise RuntimeError(f"{env_name} is required when LLM_PROVIDER={self.settings.provider}")
 
-        content = self._provider.invoke(
+        result = self._provider.invoke(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             purpose=purpose,
         )
         logger.info(
-            "LLM 响应完成 provider={} model={} purpose={} response_len={}",
+            "LLM 响应完成 provider={} model={} purpose={} response_len={} client={} finish_reason={}",
             self.settings.provider,
             self.settings.model,
             purpose,
-            len(content),
+            len(result.text),
+            result.metadata.get("client", ""),
+            result.finish_reason or "",
         )
-        return content
+        return result
+
+    def invoke_text(self, *, system_prompt: str, user_prompt: str, purpose: str) -> str:
+        return self.invoke_raw(system_prompt=system_prompt, user_prompt=user_prompt, purpose=purpose).text
+
+    def invoke_json(self, *, system_prompt: str, user_prompt: str, purpose: str) -> Any:
+        raw = self.invoke_raw(system_prompt=system_prompt, user_prompt=user_prompt, purpose=purpose)
+        try:
+            return parse_json_strict(raw.text)
+        except ValueError as exc:
+            logger.warning(
+                "LLM JSON 解析失败 provider={} model={} purpose={} response_len={}",
+                self.settings.provider,
+                self.settings.model,
+                purpose,
+                len(raw.text),
+            )
+            raise LLMStructuredParseError(
+                provider=self.settings.provider,
+                model=self.settings.model,
+                purpose=purpose,
+                message=str(exc),
+                raw_text=raw.text,
+            ) from exc
+
+    def invoke_model(self, *, system_prompt: str, user_prompt: str, purpose: str, schema: Any) -> Any:
+        data = self.invoke_json(system_prompt=system_prompt, user_prompt=user_prompt, purpose=purpose)
+        schema_name = getattr(schema, "__name__", str(schema))
+        try:
+            return TypeAdapter(schema).validate_python(data)
+        except ValidationError as exc:
+            logger.warning(
+                "LLM 结构化校验失败 provider={} model={} purpose={} schema={} errors={}",
+                self.settings.provider,
+                self.settings.model,
+                purpose,
+                schema_name,
+                exc.errors(),
+            )
+            raise LLMStructuredParseError(
+                provider=self.settings.provider,
+                model=self.settings.model,
+                purpose=purpose,
+                schema_name=schema_name,
+                message=str(exc),
+                raw_text=str(data),
+            ) from exc
+
+    def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> str:
+        return self.invoke_text(system_prompt=system_prompt, user_prompt=user_prompt, purpose=purpose)
 
 
 def api_key_env_name(provider: str) -> str:
@@ -90,7 +143,7 @@ def merge_llm_settings(overrides: Any | None = None) -> LLMSettings:
     if provider != base.provider:
         base = LLMSettings(
             provider=provider,
-            model=data.get("model") or base.model,
+            model=data.get("model") or default_llm_model(provider),
             base_url=data.get("base_url") or _llm_base_url(provider),
             api_key=data.get("api_key") or _llm_api_key(provider),
             temperature=data.get("temperature", base.temperature),
@@ -103,3 +156,12 @@ def merge_llm_settings(overrides: Any | None = None) -> LLMSettings:
 
 def get_llm_service(overrides: Any | None = None) -> LLMService:
     return LLMService(overrides)
+
+
+def default_llm_model(provider: str) -> str:
+    return {
+        "dashscope": "qwen-plus",
+        "volcengine": "doubao-seed-2-0-pro-260215",
+        "openai": "gpt-4.1-mini",
+        "kimi": "moonshot-v1-8k",
+    }.get(provider, "doubao-seed-2-0-pro-260215")

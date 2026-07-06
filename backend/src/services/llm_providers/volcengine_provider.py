@@ -5,6 +5,8 @@ import json
 from typing import Any
 
 from services.llm_providers.base import BaseLLMProvider
+from services.json_utils import extract_finish_reason, extract_response_text, extract_usage, to_plain_data
+from services.llm_types import LLMRawResult
 
 
 class VolcEngineArkLLMProvider(BaseLLMProvider):
@@ -12,7 +14,7 @@ class VolcEngineArkLLMProvider(BaseLLMProvider):
         super().__init__(*args, **kwargs)
         self._client: Any | None = None
 
-    def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> str:
+    def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> LLMRawResult:
         if self._client is None:
             from volcenginesdkarkruntime import Ark
 
@@ -49,79 +51,16 @@ class VolcEngineArkLLMProvider(BaseLLMProvider):
             request_kwargs.pop("max_output_tokens", None)
             response = self._client.responses.create(**request_kwargs)
 
-        return extract_response_text(response)
-
-
-def extract_response_text(response: Any) -> str:
-    output_text = getattr(response, "output_text", None)
-    if isinstance(output_text, str) and output_text:
-        return output_text
-
-    data = _to_plain_data(response)
-    text_parts = _collect_text_parts(data)
-    if text_parts:
-        return "\n".join(text_parts).strip()
-    if isinstance(data, dict):
-        return json.dumps(data, ensure_ascii=False)
-    return str(response)
-
-
-def _to_plain_data(value: Any) -> Any:
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    if hasattr(value, "to_dict"):
-        return value.to_dict()
-    if isinstance(value, dict):
-        return {key: _to_plain_data(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_to_plain_data(item) for item in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    if hasattr(value, "__dict__"):
-        return {
-            key: _to_plain_data(item)
-            for key, item in vars(value).items()
-            if not key.startswith("_")
-        }
-    return value
-
-
-def _collect_text_parts(value: Any) -> list[str]:
-    parts: list[str] = []
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, list):
-        for item in value:
-            parts.extend(_collect_text_parts(item))
-        return parts
-    if not isinstance(value, dict):
-        return parts
-
-    for key in ("output_text", "text"):
-        item = value.get(key)
-        if isinstance(item, str) and item:
-            parts.append(item)
-
-    content = value.get("content")
-    if isinstance(content, str) and content:
-        parts.append(content)
-    elif isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict):
-                item_type = item.get("type")
-                item_text = item.get("text") or item.get("content")
-                if item_type in {None, "output_text", "text"} and isinstance(item_text, str) and item_text:
-                    parts.append(item_text)
-
-    output = value.get("output")
-    if isinstance(output, list):
-        for item in output:
-            parts.extend(_collect_text_parts(item))
-
-    choices = value.get("choices")
-    if isinstance(choices, list):
-        for choice in choices:
-            if isinstance(choice, dict):
-                parts.extend(_collect_text_parts(choice.get("message")))
-
-    return parts
+        raw = to_plain_data(response)
+        text = extract_response_text(raw)
+        if not text and isinstance(raw, dict):
+            text = json.dumps(raw, ensure_ascii=False)
+        return LLMRawResult(
+            text=text,
+            raw=raw,
+            provider=self.settings.provider,
+            model=self.settings.model,
+            usage=extract_usage(raw),
+            finish_reason=extract_finish_reason(raw),
+            metadata={"purpose": purpose, "client": "volcengine-ark-sdk"},
+        )

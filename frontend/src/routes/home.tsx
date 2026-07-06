@@ -527,7 +527,7 @@ export function HomePage() {
                     <option value="mock">mock</option>
                     <option value="volcengine">volcengine</option>
                     <option value="openai">openai</option>
-                    <option value="dashscope">dashscope</option>
+                    <option value="dashscope">阿里百炼 / DashScope</option>
                     <option value="kimi">kimi</option>
                   </select>
                 </div>

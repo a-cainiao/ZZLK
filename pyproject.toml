@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "langchain-openai>=1.0,<2",
     "langgraph>=1.0,<2",
+    "openai>=2,<3",
     "fastapi>=0.121,<1",
     "uvicorn>=0.38,<1",
     "pydantic>=2.12,<3",

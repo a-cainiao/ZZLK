@@ -20,6 +20,13 @@ from graphs.state import GlobalState, StageExecution, StageName
 StageNode = Callable[[GlobalState], dict[str, Any]]
 
 
+class StageExecutionError(RuntimeError):
+    def __init__(self, *, execution: StageExecution, stage_status: dict[str, StageExecution]) -> None:
+        self.execution = execution
+        self.stage_status = stage_status
+        super().__init__(execution.message)
+
+
 WORKFLOW_STAGE_ORDER: list[StageName] = [
     "script_gen",
     "extract_elements",
@@ -87,9 +94,20 @@ def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dic
                 ),
             },
         }
-    except Exception:
-        logger.exception("阶段失败 stage={} duration_ms={}", stage, round((perf_counter() - started_at) * 1000, 2))
-        raise
+    except Exception as exc:
+        duration_ms = round((perf_counter() - started_at) * 1000, 2)
+        logger.exception("阶段失败 stage={} duration_ms={}", stage, duration_ms)
+        execution = StageExecution(
+            stage=stage,
+            status="failed",
+            message=str(exc) or exc.__class__.__name__,
+            retry_count=state.retry_count,
+            metadata={"duration_ms": duration_ms, "error_type": exc.__class__.__name__},
+        )
+        raise StageExecutionError(
+            execution=execution,
+            stage_status={**state.stage_status, stage: execution},
+        ) from exc
 
 
 def build_registered_stage_node(stage: StageName) -> StageNode:

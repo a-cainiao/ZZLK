@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import contextvars
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
 
 from loguru import logger
 from langgraph.graph import END, StateGraph
@@ -12,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from graphs.nodes.common import feedback_context, load_prompt, model_dump_list
 from graphs.state import HumanFeedback, ProductionPlan, QualityReport, ReferenceImageSet, StageModelConfig, StoryboardScene, VideoSegment
-from services.json_utils import parse_json_value
 from services.llm import get_llm_service, render_prompt
 from services.media import get_media_service
 from settings import get_settings
@@ -175,25 +173,21 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
         prompt.user,
         prompt_values,
     )
-    content = get_llm_service(state.stage_model_config).invoke(
+    raw_report = get_llm_service(state.stage_model_config).invoke_model(
         system_prompt=render_prompt(prompt.system, prompt_values),
         user_prompt=user_prompt,
         purpose="quality",
+        schema=QualityReport,
     )
-    raw_report: Any = parse_json_value(content, {})
-    if not isinstance(raw_report, dict):
-        raw_report = {}
 
-    score = float(raw_report.get("overall_score", 0.0))
-    failed_scene_indexes = raw_report.get("failed_scene_indexes") or []
-    if not isinstance(failed_scene_indexes, list):
-        failed_scene_indexes = []
+    score = float(raw_report.overall_score)
+    failed_scene_indexes = raw_report.failed_scene_indexes
 
-    is_passed = bool(raw_report.get("is_passed", False)) and score >= settings.min_quality_score
+    is_passed = bool(raw_report.is_passed) and score >= settings.min_quality_score
     report = QualityReport(
         overall_score=score,
         is_passed=is_passed,
-        details=str(raw_report.get("details", "")),
+        details=raw_report.details,
         failed_scene_indexes=[int(item) for item in failed_scene_indexes if str(item).isdigit()],
     )
     logger.info(

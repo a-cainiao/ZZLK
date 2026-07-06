@@ -161,11 +161,21 @@ def _llm_base_url(provider: str) -> str | None:
         "openai": "OPENAI_BASE_URL",
     }
     default_by_provider = {
+        "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
         "openai": "https://api.openai.com/v1",
     }
     env_name = provider_env.get(provider)
     return _env_str(env_name, default_by_provider.get(provider)) if env_name else None
+
+
+def _llm_default_model(provider: str) -> str:
+    return {
+        "dashscope": "qwen-plus",
+        "volcengine": "doubao-seed-2-0-pro-260215",
+        "openai": "gpt-4.1-mini",
+        "kimi": "moonshot-v1-8k",
+    }.get(provider, "doubao-seed-2-0-pro-260215")
 
 
 @lru_cache(maxsize=1)
@@ -175,7 +185,7 @@ def get_settings() -> AppSettings:
 
     llm = LLMSettings(
         provider=llm_provider,
-        model=_env_str("LLM_MODEL", "doubao-seed-2-0-pro-260215"),
+        model=_env_str("LLM_MODEL", _llm_default_model(llm_provider)),
         base_url=_llm_base_url(llm_provider),
         api_key=_llm_api_key(llm_provider),
         temperature=_env_float("LLM_TEMPERATURE", 0.5),

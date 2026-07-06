@@ -21,7 +21,7 @@ def script_gen_node(state: GlobalState) -> dict:
     user_prompt = render_prompt(prompt.user, {"user_request": state.user_request})
     if extra_context:
         user_prompt = f"{user_prompt}\n\n补充上下文:\n{extra_context}"
-    script = get_llm_service(model_config_for_stage(state, "script_gen")).invoke(
+    script = get_llm_service(model_config_for_stage(state, "script_gen")).invoke_text(
         system_prompt=prompt.system,
         user_prompt=user_prompt,
         purpose="script",

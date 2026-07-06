@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from graphs.nodes.common import feedback_context, load_prompt, model_config_for_stage
 from graphs.state import GlobalState, StoryboardScene
-from services.json_utils import parse_json_value
 from services.llm import get_llm_service, render_prompt
+from services.llm_types import LLMStructuredParseError
 
 
 def storyboard_node(state: GlobalState) -> dict:
@@ -24,15 +24,26 @@ def storyboard_node(state: GlobalState) -> dict:
     )
     if extra_context:
         user_prompt = f"{user_prompt}\n\n补充上下文:\n{extra_context}"
-    content = get_llm_service(model_config_for_stage(state, "storyboard")).invoke(
+    model_config = model_config_for_stage(state, "storyboard")
+    service = get_llm_service(model_config)
+    scenes = service.invoke_model(
         system_prompt=prompt.system,
         user_prompt=user_prompt,
         purpose="storyboard",
+        schema=list[StoryboardScene],
     )
-    raw_items = parse_json_value(content, [])
-    scenes = [StoryboardScene.model_validate(item) for item in raw_items if isinstance(item, dict)]
     if not scenes:
-        scenes = [StoryboardScene(scene_index=1, description=state.script[:200] or state.user_request)]
+        if service.settings.provider == "mock":
+            scenes = [StoryboardScene(scene_index=1, description=state.script[:200] or state.user_request)]
+        else:
+            raise LLMStructuredParseError(
+                provider=service.settings.provider,
+                model=service.settings.model,
+                purpose="storyboard",
+                schema_name="list[StoryboardScene]",
+                message="storyboard must contain at least one scene",
+                raw_text="[]",
+            )
     requirements = plan.requirements + state.common_video_requirements
     if requirements:
         scenes = [
