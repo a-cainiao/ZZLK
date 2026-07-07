@@ -44,4 +44,14 @@ Use:
 主体与身份特征，场景环境，单一动作，景别与构图，光线色彩，风格质感，运镜。纯净画面，无字幕、无水印、无二维码、无乱码文字。
 ```
 
+Storyboard fields should be split by purpose:
+
+- `content_type`: selected video category, such as `product_demo`, `local_life`, `brand_promo`, `story_drama`, or `knowledge`.
+- `shot_function`: the beat function in the category strategy, such as `hook`, `detail`, `proof`, `reaction`, or `cta`.
+- `ai_visual_prompt`: static visual prompt for reference image generation.
+- `first_frame_intent`: stable starting image state.
+- `last_frame_intent`: stable ending image state.
+- `motion_between_frames`: one continuous motion between those states.
+- `seedance_prompt`: final image-to-video prompt, ready for Ark content generation.
+
 For product or commerce videos, keep exact price, slogan, CTA, QR code, and phone number outside the generated frame. Store those in the storyboard `caption` field for later compositing.

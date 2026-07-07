@@ -2,9 +2,11 @@
 
 ## First Frame
 
-{{ scene_description }}，起始画面，{{ style_hint }}
+{{ first_frame_intent }}，起始画面，{{ style_hint }}
 
 分镜序号：{{ scene_index }}
+镜头描述：{{ scene_description }}
+中间运动：{{ motion_between_frames }}
 匹配元素：{{ matched_elements }}
 匹配素材：{{ matched_assets }}
 制作方案：{{ production_plan }}
@@ -14,9 +16,11 @@
 
 ## Last Frame
 
-{{ scene_description }}，结束画面，{{ style_hint }}
+{{ last_frame_intent }}，结束画面，{{ style_hint }}
 
 分镜序号：{{ scene_index }}
+镜头描述：{{ scene_description }}
+中间运动：{{ motion_between_frames }}
 匹配元素：{{ matched_elements }}
 匹配素材：{{ matched_assets }}
 制作方案：{{ production_plan }}

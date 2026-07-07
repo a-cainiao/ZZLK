@@ -60,11 +60,25 @@ def _compose_seedance_video_prompt(
     common_requirements: list[str],
     scene_feedback: str,
 ) -> str:
+    if scene.seedance_prompt:
+        lines = [scene.seedance_prompt]
+        if requirements:
+            lines.append(f"生成要求：{'；'.join(requirements)}")
+        if scene_feedback:
+            lines.append(f"人工反馈：{scene_feedback}")
+        lines.append("纯净画面，无字幕、无水印、无二维码、无电话、无乱码文字；人物手指自然，主体身份、服装、场景和参考图保持一致。")
+        return "\n".join(line for line in lines if line)
+
     base_visual = scene.ai_visual_prompt or scene.description
     lines = [
         f"生成一个{scene.duration or get_settings().workflow.default_duration}秒视频镜头。",
+        f"视频品类：{scene.content_type or production_plan.content_type or production_plan.metadata.get('content_type', 'auto')}",
+        f"镜头功能：{scene.shot_function or '叙事/信息推进'}",
         f"画面主体与环境：{base_visual}",
         f"单一动作：{scene.visual_action or base_visual}",
+        f"首帧状态：{scene.first_frame_intent or base_visual}",
+        f"尾帧状态：{scene.last_frame_intent or scene.visual_action or base_visual}",
+        f"中间运动：{scene.motion_between_frames or scene.visual_action or '自然、稳定、连续的轻微运动'}",
         f"景别与构图：{scene.shot_type}，{production_plan.video_ratio or '9:16'}构图，主体居中，头部和关键物体不要贴边。",
         f"运镜：{scene.camera_movement or '自然稳定'}。",
     ]

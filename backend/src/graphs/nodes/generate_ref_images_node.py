@@ -27,6 +27,10 @@ def _scene_text_for_matching(scene: object) -> str:
             "description",
             "visual_action",
             "ai_visual_prompt",
+            "first_frame_intent",
+            "last_frame_intent",
+            "motion_between_frames",
+            "seedance_prompt",
             "caption",
         ]
     )
@@ -73,6 +77,9 @@ def generate_ref_images_node(state: GlobalState) -> dict:
         prompt_values = {
             "scene_index": scene.scene_index,
             "scene_description": scene_prompt,
+            "first_frame_intent": scene.first_frame_intent or scene_prompt,
+            "last_frame_intent": scene.last_frame_intent or scene_prompt,
+            "motion_between_frames": scene.motion_between_frames or scene.visual_action,
             "style_hint": style_hint,
             "matched_elements": "、".join(matched) if matched else "无",
             "production_plan": state.production_plan.model_dump(),

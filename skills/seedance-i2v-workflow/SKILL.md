@@ -21,6 +21,8 @@ Use this skill to convert storyboard scenes and reference assets into stable See
    - Start with subject and environment.
    - Add exactly one visual action.
    - Add shot type, composition, light, style, and camera movement.
+   - For storyboard output, separate `ai_visual_prompt` for reference images from `seedance_prompt` for video generation.
+   - Fill `first_frame_intent`, `last_frame_intent`, and `motion_between_frames` so first-last-frame generation has two stable visual states and one controlled motion.
    - Put captions, prices, slogans, QR codes, and phone numbers in post-production fields only.
    - If references are provided, refer to them as `图片1`, `图片2`, `视频1`, or `音频1` according to request order; never refer to asset IDs in the prompt.
 

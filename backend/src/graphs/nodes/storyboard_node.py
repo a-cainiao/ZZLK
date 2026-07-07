@@ -16,6 +16,7 @@ def storyboard_node(state: GlobalState) -> dict:
         item
         for item in [
             f"目标平台: {plan.target_platform}",
+            f"用户指定视频品类: {plan.content_type or plan.metadata.get('content_type', '')}",
             f"画幅: {plan.video_ratio}",
             f"分辨率: {plan.resolution}",
             f"制作要求: {'；'.join(plan.requirements + state.common_video_requirements)}",
@@ -45,10 +46,15 @@ def storyboard_node(state: GlobalState) -> dict:
                 message="storyboard must contain at least one scene",
                 raw_text="[]",
             )
+    plan_content_type = plan.content_type or str(plan.metadata.get("content_type", "") or "")
     requirements = plan.requirements + state.common_video_requirements
     if requirements:
         scenes = [
             scene.model_copy(update={"requirements": list(dict.fromkeys([*scene.requirements, *requirements]))})
             for scene in scenes
         ]
+    scenes = [
+        scene.model_copy(update={"content_type": scene.content_type or plan_content_type or "other"})
+        for scene in scenes
+    ]
     return {"storyboard": scenes}

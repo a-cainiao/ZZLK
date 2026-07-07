@@ -21,6 +21,7 @@ StageName = Literal[
 class ProductionPlan(BaseModel):
     title: str = ""
     style: str = ""
+    content_type: str = ""
     target_platform: str = "douyin"
     audience: str = ""
     objective: str = ""
@@ -93,6 +94,8 @@ class KeyElement(BaseModel):
 
 class StoryboardScene(BaseModel):
     scene_index: int = Field(..., ge=1)
+    content_type: str = ""
+    shot_function: str = ""
     title: str = ""
     scene: str = ""
     description: str = ""
@@ -101,6 +104,10 @@ class StoryboardScene(BaseModel):
     camera_movement: str = "静止"
     visual_action: str = ""
     ai_visual_prompt: str = ""
+    first_frame_intent: str = ""
+    last_frame_intent: str = ""
+    motion_between_frames: str = ""
+    seedance_prompt: str = ""
     dialogue_or_voiceover: str = ""
     sfx: str = ""
     caption: str = ""
