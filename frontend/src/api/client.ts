@@ -19,8 +19,8 @@ export type HealthResponse = {
 
 export type StageName =
   | "init"
-  | "script_gen"
-  | "extract_elements"
+  | "outline_gen"
+  | "story_gen"
   | "storyboard"
   | "generate_ref_images"
   | "retry_loop"
@@ -92,10 +92,18 @@ export type KeyElement = {
 
 export type StoryboardScene = {
   scene_index: number
+  title?: string
+  scene?: string
   description: string
   duration: number
   shot_type: string
   camera_movement: string
+  visual_action?: string
+  ai_visual_prompt?: string
+  dialogue_or_voiceover?: string
+  sfx?: string
+  caption?: string
+  editing_note?: string
   requirements?: string[]
 }
 
@@ -148,7 +156,8 @@ export type RunWorkflowResponse = {
   available_assets?: AssetItem[]
   human_feedback?: HumanFeedback[]
   model_configs?: Partial<Record<StageName, StageModelConfig>>
-  script?: string
+  outline?: string
+  story?: string
   key_elements?: KeyElement[]
   storyboard?: StoryboardScene[]
   reference_images?: ReferenceImageSet[]
@@ -205,6 +214,7 @@ export type GraphParameterResponse = {
 }
 
 export type StreamWorkflowEvent = {
+  event?: string
   raw: string
   data: unknown
 }
@@ -279,6 +289,51 @@ export async function streamWorkflow(
     return
   }
 
+  await readEventStream(response, onEvent)
+}
+
+export async function streamRunStage(
+  payload: RunStageRequest,
+  onEvent: (event: StreamWorkflowEvent) => void,
+  runId?: string,
+  signal?: AbortSignal,
+): Promise<RunWorkflowResponse | null> {
+  const response = await fetch(`${API_BASE_URL}/stream_run_stage`, {
+    method: "POST",
+    headers: buildHeaders(runId),
+    body: JSON.stringify(payload),
+    signal,
+  })
+
+  if (!response.ok || !response.body) {
+    await parseJsonResponse(response, "Stream single stage run failed")
+    return null
+  }
+
+  let finalResult: RunWorkflowResponse | null = null
+  await readEventStream(response, (event) => {
+    onEvent(event)
+    if (event.event === "stage_complete" && isRecord(event.data)) {
+      const result = event.data.result
+      if (isRecord(result)) {
+        finalResult = result as RunWorkflowResponse
+      }
+    }
+    if (event.event === "stage_error" && isRecord(event.data)) {
+      const result = event.data.result
+      if (isRecord(result)) {
+        finalResult = result as RunWorkflowResponse
+      }
+    }
+  })
+
+  return finalResult
+}
+
+async function readEventStream(response: Response, onEvent: (event: StreamWorkflowEvent) => void): Promise<void> {
+  if (!response.body) {
+    return
+  }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
@@ -293,6 +348,10 @@ export async function streamWorkflow(
     buffer = chunks.pop() ?? ""
 
     for (const chunk of chunks) {
+      const eventName = chunk
+        .split("\n")
+        .find((line) => line.startsWith("event:"))
+        ?.replace(/^event:\s*/, "")
       const dataLine = chunk
         .split("\n")
         .find((line) => line.startsWith("data:"))
@@ -300,9 +359,13 @@ export async function streamWorkflow(
       if (!dataLine) {
         continue
       }
-      onEvent({ raw: dataLine, data: safeJsonParse(dataLine) ?? dataLine })
+      onEvent({ event: eventName, raw: dataLine, data: safeJsonParse(dataLine) ?? dataLine })
     }
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
 }
 
 export async function cancelRun(runId: string): Promise<CancelRunResponse> {

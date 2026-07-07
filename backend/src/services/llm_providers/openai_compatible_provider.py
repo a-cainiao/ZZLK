@@ -37,13 +37,15 @@ class OpenAICompatibleLLMProvider(BaseLLMProvider):
         if self._client is None:
             from langchain_openai import ChatOpenAI
 
-            self._client = ChatOpenAI(
-                model=self.settings.model,
-                api_key=self.settings.api_key,
-                base_url=self.settings.base_url,
-                temperature=self.settings.temperature,
-                max_tokens=self.settings.max_tokens,
-            )
+            client_kwargs: dict[str, Any] = {
+                "model": self.settings.model,
+                "api_key": self.settings.api_key,
+                "base_url": self.settings.base_url,
+                "temperature": self.settings.temperature,
+            }
+            if self.settings.max_tokens is not None:
+                client_kwargs["max_tokens"] = self.settings.max_tokens
+            self._client = ChatOpenAI(**client_kwargs)
 
         response = self._client.invoke(
             [
@@ -75,12 +77,15 @@ class OpenAICompatibleLLMProvider(BaseLLMProvider):
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": user_prompt})
 
-        response = client.chat.completions.create(
-            model=self.settings.model,
-            messages=messages,
-            temperature=self.settings.temperature,
-            max_tokens=self.settings.max_tokens,
-        )
+        request_kwargs: dict[str, Any] = {
+            "model": self.settings.model,
+            "messages": messages,
+            "temperature": self.settings.temperature,
+        }
+        if self.settings.max_tokens is not None:
+            request_kwargs["max_tokens"] = self.settings.max_tokens
+
+        response = client.chat.completions.create(**request_kwargs)
         raw = to_plain_data(response)
         text = extract_response_text(raw)
         return LLMRawResult(

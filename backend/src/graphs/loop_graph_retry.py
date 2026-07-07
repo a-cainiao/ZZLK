@@ -94,15 +94,17 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         reference_urls = ref.reference_urls if ref else []
         requirements = list(dict.fromkeys([*scene.requirements, *state.production_plan.requirements, *state.common_video_requirements]))
         scene_feedback = feedback_context(state.human_feedback, stage="retry_loop", scene_index=scene.scene_index)
+        video_description = scene.ai_visual_prompt or scene.description
         result = media.generate_video(
             scene_index=scene.scene_index,
-            description=scene.description,
+            description=video_description,
             duration=scene.duration or settings.default_duration,
             reference_urls=reference_urls,
             first_frame_url=first_frame_url,
             requirements=requirements,
             metadata={
                 "production_plan": state.production_plan.model_dump(),
+                "storyboard_scene": scene.model_dump(),
                 "human_feedback": scene_feedback,
                 "parallel_workers": settings.parallel_video_workers,
             },
@@ -110,7 +112,7 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         return VideoSegment(
             scene_index=scene.scene_index,
             video_url=result["video_url"],
-            description=scene.description,
+            description=video_description,
             duration=scene.duration,
             last_frame_url=result.get("last_frame_url"),
             reference_urls=reference_urls,

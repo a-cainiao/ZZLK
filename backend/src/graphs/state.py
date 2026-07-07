@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 StageName = Literal[
     "init",
-    "script_gen",
-    "extract_elements",
+    "outline_gen",
+    "story_gen",
     "storyboard",
     "generate_ref_images",
     "retry_loop",
@@ -93,11 +93,38 @@ class KeyElement(BaseModel):
 
 class StoryboardScene(BaseModel):
     scene_index: int = Field(..., ge=1)
-    description: str
+    title: str = ""
+    scene: str = ""
+    description: str = ""
     duration: int = Field(default=5, ge=1, le=60)
     shot_type: str = "中景"
     camera_movement: str = "静止"
+    visual_action: str = ""
+    ai_visual_prompt: str = ""
+    dialogue_or_voiceover: str = ""
+    sfx: str = ""
+    caption: str = ""
+    editing_note: str = ""
     requirements: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def fill_compatible_fields(self) -> "StoryboardScene":
+        if not self.description:
+            self.description = "；".join(
+                item
+                for item in [
+                    self.title,
+                    self.scene,
+                    self.visual_action,
+                    self.ai_visual_prompt,
+                ]
+                if item
+            )
+        if not self.ai_visual_prompt and self.description:
+            self.ai_visual_prompt = self.description
+        if not self.visual_action and self.description:
+            self.visual_action = self.description
+        return self
 
 
 class ReferenceImageSet(BaseModel):
@@ -141,7 +168,8 @@ class GlobalState(BaseModel):
     target_scene_indexes: list[int] = Field(default_factory=list)
     resume_from_stage: StageName | None = None
     stage_status: dict[str, StageExecution] = Field(default_factory=dict)
-    script: str = ""
+    outline: str = ""
+    story: str = ""
     key_elements: list[KeyElement] = Field(default_factory=list)
     storyboard: list[StoryboardScene] = Field(default_factory=list)
     reference_images: list[ReferenceImageSet] = Field(default_factory=list)
@@ -167,6 +195,12 @@ class GraphInput(BaseModel):
 
 
 class GraphOutput(BaseModel):
+    outline: str = ""
+    story: str = ""
+    key_elements: list[KeyElement] = Field(default_factory=list)
+    storyboard: list[StoryboardScene] = Field(default_factory=list)
+    reference_images: list[ReferenceImageSet] = Field(default_factory=list)
+    video_segments: list[VideoSegment] = Field(default_factory=list)
     final_video_url: str
     quality_report: QualityReport
     asset_library: dict = Field(default_factory=dict)

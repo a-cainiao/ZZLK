@@ -9,9 +9,9 @@ from loguru import logger
 
 from graphs.loop_graph_retry import retry_loop_subgraph
 from graphs.nodes.asset_management_node import asset_management_node
-from graphs.nodes.extract_elements_node import extract_elements_node
 from graphs.nodes.generate_ref_images_node import generate_ref_images_node
-from graphs.nodes.script_gen_node import script_gen_node
+from graphs.nodes.outline_gen_node import outline_gen_node
+from graphs.nodes.story_gen_node import story_gen_node
 from graphs.nodes.storyboard_node import storyboard_node
 from graphs.nodes.video_integration_node import video_integration_node
 from graphs.state import GlobalState, StageExecution, StageName
@@ -28,8 +28,8 @@ class StageExecutionError(RuntimeError):
 
 
 WORKFLOW_STAGE_ORDER: list[StageName] = [
-    "script_gen",
-    "extract_elements",
+    "outline_gen",
+    "story_gen",
     "storyboard",
     "generate_ref_images",
     "retry_loop",
@@ -59,8 +59,8 @@ def call_retry_loop_node(state: GlobalState) -> dict[str, Any]:
 
 
 STAGE_NODE_MAP: dict[StageName, StageNode] = {
-    "script_gen": script_gen_node,
-    "extract_elements": extract_elements_node,
+    "outline_gen": outline_gen_node,
+    "story_gen": story_gen_node,
     "storyboard": storyboard_node,
     "generate_ref_images": generate_ref_images_node,
     "retry_loop": call_retry_loop_node,

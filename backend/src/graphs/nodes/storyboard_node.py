@@ -10,7 +10,8 @@ from services.llm_types import LLMStructuredParseError
 def storyboard_node(state: GlobalState) -> dict:
     prompt = load_prompt("storyboard")
     plan = state.production_plan
-    user_prompt = render_prompt(prompt.user, {"script": state.script})
+    story_text = state.story
+    user_prompt = render_prompt(prompt.user, {"story": story_text})
     extra_context = "\n".join(
         item
         for item in [
@@ -34,7 +35,7 @@ def storyboard_node(state: GlobalState) -> dict:
     )
     if not scenes:
         if service.settings.provider == "mock":
-            scenes = [StoryboardScene(scene_index=1, description=state.script[:200] or state.user_request)]
+            scenes = [StoryboardScene(scene_index=1, description=story_text[:200] or state.user_request)]
         else:
             raise LLMStructuredParseError(
                 provider=service.settings.provider,

@@ -43,7 +43,7 @@ class StageRerunRequest(BaseModel):
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
     target_scene_indexes: list[int] = Field(default_factory=list)
     model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
-    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 script/storyboard")
+    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 outline/story/storyboard")
     stage_input: dict[str, Any] = Field(default_factory=dict, description="本次节点运行的显式入参，会覆盖 state")
 
 
@@ -53,7 +53,7 @@ class StageRunRequest(BaseModel):
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
     target_scene_indexes: list[int] = Field(default_factory=list)
     model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
-    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 script/storyboard")
+    state_patch: dict[str, Any] = Field(default_factory=dict, description="人工编辑后的状态覆盖，例如 outline/story/storyboard")
     stage_input: dict[str, Any] = Field(default_factory=dict, description="本次节点运行的显式入参，会覆盖 state")
 
 
@@ -111,11 +111,13 @@ class GraphService:
         finally:
             reset_run_id(token)
 
-    async def rerun_from_stage(self, request: StageRerunRequest, *, run_id: str | None = None) -> dict[str, Any]:
+    async def stream_single_stage(self, request: StageRunRequest, *, run_id: str | None = None):
         run_id = run_id or uuid4().hex
         token = set_run_id(run_id)
         started_at = perf_counter()
-        logger.info("阶段重跑开始 stage={}", request.stage)
+        stage = request.stage
+        logger.info("流式单节点运行开始 stage={}", stage)
+        yield _sse("stage_start", {"run_id": run_id, "stage": stage})
         try:
             state = _build_state(
                 request.state,
@@ -124,15 +126,62 @@ class GraphService:
                 model_configs=request.model_configs,
                 state_patch=request.state_patch,
                 stage_input=request.stage_input,
-                resume_from_stage=request.stage,
+            )
+            init_update = init_workflow_node(state)
+            state = _merge_state(state, init_update)
+            yield _sse("stage_update", {"run_id": run_id, "stage": "init", "update": to_plain_data(init_update)})
+
+            if stage != "init":
+                yield _sse("stage_update", {"run_id": run_id, "stage": stage, "status": "running"})
+                try:
+                    update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
+                    state = _merge_state(state, update)
+                    yield _sse("stage_update", {"run_id": run_id, "stage": stage, "update": to_plain_data(update)})
+                except StageExecutionError as exc:
+                    state = _merge_state(state, {"stage_status": exc.stage_status})
+                    result = to_plain_data(state.model_dump())
+                    result["run_id"] = run_id
+                    result["error"] = str(exc)
+                    yield _sse("stage_error", {"run_id": run_id, "stage": stage, "error": str(exc), "result": result})
+                    return
+
+            result = to_plain_data(state.model_dump())
+            result["run_id"] = run_id
+            logger.info(
+                "流式单节点运行完成 stage={} duration_ms={}",
+                stage,
+                round((perf_counter() - started_at) * 1000, 2),
+            )
+            yield _sse("stage_complete", {"run_id": run_id, "stage": stage, "result": result})
+        except Exception as exc:
+            logger.exception("流式单节点运行失败 run_id={} stage={}", run_id, stage)
+            yield _sse("error", {"run_id": run_id, "stage": stage, "error": str(exc)})
+        finally:
+            reset_run_id(token)
+
+    async def rerun_from_stage(self, request: StageRerunRequest, *, run_id: str | None = None) -> dict[str, Any]:
+        run_id = run_id or uuid4().hex
+        token = set_run_id(run_id)
+        started_at = perf_counter()
+        stage = request.stage
+        logger.info("阶段重跑开始 stage={}", stage)
+        try:
+            state = _build_state(
+                request.state,
+                human_feedback=request.human_feedback,
+                target_scene_indexes=request.target_scene_indexes,
+                model_configs=request.model_configs,
+                state_patch=request.state_patch,
+                stage_input=request.stage_input,
+                resume_from_stage=stage,
             )
 
             init_update = init_workflow_node(state)
             state = _merge_state(state, init_update)
-            if request.stage == "init":
+            if stage == "init":
                 start_index = 0
             else:
-                start_index = WORKFLOW_STAGE_ORDER.index(request.stage)
+                start_index = WORKFLOW_STAGE_ORDER.index(stage)
             for stage in WORKFLOW_STAGE_ORDER[start_index:]:
                 try:
                     update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
@@ -160,7 +209,8 @@ class GraphService:
         run_id = run_id or uuid4().hex
         token = set_run_id(run_id)
         started_at = perf_counter()
-        logger.info("单节点运行开始 stage={}", request.stage)
+        stage = request.stage
+        logger.info("单节点运行开始 stage={}", stage)
         try:
             state = _build_state(
                 request.state,
@@ -173,9 +223,9 @@ class GraphService:
             init_update = init_workflow_node(state)
             state = _merge_state(state, init_update)
 
-            if request.stage != "init":
+            if stage != "init":
                 try:
-                    update = run_stage_node(request.stage, STAGE_NODE_MAP[request.stage], state)
+                    update = run_stage_node(stage, STAGE_NODE_MAP[stage], state)
                     state = _merge_state(state, update)
                 except StageExecutionError as exc:
                     state = _merge_state(state, {"stage_status": exc.stage_status})
@@ -188,7 +238,7 @@ class GraphService:
             result["run_id"] = run_id
             logger.info(
                 "单节点运行完成 stage={} duration_ms={} update_keys={}",
-                request.stage,
+                stage,
                 round((perf_counter() - started_at) * 1000, 2),
                 ",".join(result.keys()),
             )
@@ -280,6 +330,10 @@ def _failure_result(*, run_id: str, stage_error: StageExecutionError) -> dict[st
     }
 
 
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
 def _extract_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if "user_request" in payload:
         return payload
@@ -310,7 +364,8 @@ def _build_state(
         state_payload["user_request"] = (
             stage_input.get("user_request")
             or stage_input.get("request")
-            or state_payload.get("script")
+            or state_payload.get("outline")
+            or state_payload.get("story")
             or "单节点运行"
         )
     feedback_items = [
@@ -431,6 +486,29 @@ async def http_run_stage(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     finally:
         reset_run_id(token)
+
+
+@app.post("/stream_run_stage")
+async def http_stream_run_stage(request: Request):
+    run_id = request.headers.get(HEADER_X_RUN_ID) or uuid4().hex
+    token = set_run_id(run_id)
+    try:
+        payload = StageRunRequest.model_validate(await request.json())
+        logger.info(
+            "收到流式单节点运行请求 stage={} feedback_items={} target_scene_indexes={} model_config_stages={}",
+            payload.stage,
+            len(payload.human_feedback),
+            payload.target_scene_indexes,
+            list(payload.model_configs.keys()),
+        )
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="invalid JSON body") from exc
+    except Exception as exc:
+        logger.exception("流式单节点请求解析失败 run_id={}", run_id)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        reset_run_id(token)
+    return StreamingResponse(service.stream_single_stage(payload, run_id=run_id), media_type="text/event-stream")
 
 
 @app.post("/assets/register")

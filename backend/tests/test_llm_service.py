@@ -83,6 +83,23 @@ class LLMServiceTests(unittest.TestCase):
         self.assertEqual(result.metadata["client"], "openai-sdk-fallback")
         self.assertEqual(_FakeOpenAIClient.init_kwargs["base_url"], "https://dashscope.aliyuncs.com/compatible-mode/v1")
         self.assertEqual(_FakeOpenAIClient.create_kwargs["model"], "qwen-plus")
+        self.assertNotIn("max_tokens", _FakeOpenAIClient.create_kwargs)
+
+    def test_openai_compatible_provider_passes_max_tokens_only_when_configured(self) -> None:
+        settings = LLMSettings(
+            provider="dashscope",
+            model="qwen-plus",
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            api_key="test-key",
+            max_tokens=8192,
+        )
+        provider = OpenAICompatibleLLMProvider(settings)
+        provider._client = _EmptyLangChainClient()
+
+        with patch("openai.OpenAI", _FakeOpenAIClient):
+            provider.invoke(system_prompt="system", user_prompt="user", purpose="test")
+
+        self.assertEqual(_FakeOpenAIClient.create_kwargs["max_tokens"], 8192)
 
     def test_invoke_json_raises_structured_error_for_invalid_json(self) -> None:
         service = LLMService({"provider": "mock"})

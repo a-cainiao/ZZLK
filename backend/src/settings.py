@@ -20,7 +20,7 @@ class LLMSettings(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     temperature: float = 0.5
-    max_tokens: int = 2048
+    max_tokens: int | None = None
 
 
 class MediaSettings(BaseModel):
@@ -119,6 +119,11 @@ def _env_int(name: str, default: int) -> int:
     return int(value) if value is not None else default
 
 
+def _env_optional_int(name: str) -> int | None:
+    value = _env_str(name)
+    return int(value) if value is not None else None
+
+
 def _env_float(name: str, default: float) -> float:
     value = _env_str(name)
     return float(value) if value is not None else default
@@ -189,7 +194,7 @@ def get_settings() -> AppSettings:
         base_url=_llm_base_url(llm_provider),
         api_key=_llm_api_key(llm_provider),
         temperature=_env_float("LLM_TEMPERATURE", 0.5),
-        max_tokens=_env_int("LLM_MAX_TOKENS", 2048),
+        max_tokens=_env_optional_int("LLM_MAX_TOKENS"),
     )
 
     media = MediaSettings(

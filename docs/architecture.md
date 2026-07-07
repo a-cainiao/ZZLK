@@ -2,8 +2,8 @@
 
 The backend is a plain LangGraph application under `backend/`:
 
-1. `script_gen`: generate script text from `user_request`
-2. `extract_elements`: extract key roles and scenes
+1. `outline_gen`: generate a video/story outline from `user_request`
+2. `story_gen`: expand the outline into complete story/video content and extract key roles, scenes, and objects
 3. `storyboard`: create structured storyboard scenes
 4. `generate_ref_images`: create reference artifacts per scene
 5. `retry_loop`: generate video segments and evaluate quality

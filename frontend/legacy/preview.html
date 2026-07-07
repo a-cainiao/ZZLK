@@ -444,7 +444,7 @@
       gap: 16px;
     }
 
-    .script-box {
+    .story-box {
       padding: 14px;
       background: var(--surface-soft);
       border: 1px solid var(--line);
@@ -1069,15 +1069,15 @@
         <section class="panel">
           <div class="panel-header">
             <div>
-              <h2>剧本与关键元素</h2>
-              <p>对应 script_gen 与 extract_elements 输出</p>
+              <h2>大纲与完整故事</h2>
+              <p>对应 outline_gen 与 story_gen 输出</p>
             </div>
           </div>
           <div class="panel-body">
             <div class="content-grid">
               <div>
-                <h3 class="section-title">剧本摘要</h3>
-                <div class="script-box" id="scriptBox" style="margin-top: 10px;"></div>
+                <h3 class="section-title">完整故事摘要</h3>
+                <div class="story-box" id="storyBox" style="margin-top: 10px;"></div>
               </div>
               <div>
                 <h3 class="section-title">关键元素</h3>
@@ -1116,7 +1116,7 @@
                 </div>
                 <div>
                   <h3 class="section-title">视频片段</h3>
-                  <div class="script-box" id="segmentBox" style="margin-top: 10px;"></div>
+                  <div class="story-box" id="segmentBox" style="margin-top: 10px;"></div>
                 </div>
               </div>
             </div>
@@ -1225,22 +1225,22 @@
   <script>
     const STAGES = [
       {
-        key: "script_gen",
-        name: "剧本生成",
+        key: "outline_gen",
+        name: "视频大纲生成",
         status: "success",
-        description: "根据用户需求生成短视频剧本、旁白结构和创意主线。"
+        description: "根据用户需求生成视频/故事大纲、情绪方向和创意主线。"
       },
       {
-        key: "extract_elements",
-        name: "元素提取",
+        key: "story_gen",
+        name: "完整故事生成",
         status: "success",
-        description: "从剧本里提取角色、场景、物体等关键元素，用于素材匹配。"
+        description: "基于大纲生成完整故事/视频内容，并在后台提取关键元素。"
       },
       {
         key: "storyboard",
         name: "分镜规划",
         status: "success",
-        description: "将剧本拆成结构化镜头，包含景别、时长、运镜和要求。"
+        description: "将完整故事拆成结构化镜头，包含景别、时长、运镜和要求。"
       },
       {
         key: "generate_ref_images",
@@ -1288,7 +1288,7 @@
       asset_library_path: "assets/my_library",
       uploaded_assets: [],
       human_feedback: [],
-      script: "清晨，城市天际线被第一缕阳光照亮。镜头掠过街道、行人和正在启动的店铺，旁白讲述这座城市从夜色中醒来。随后画面切到地铁、办公室和街边咖啡，展现高效而温暖的生活节奏。傍晚，灯光逐一点亮，主角站在观景平台回望城市，旁白收束：每一次出发，都让城市更有光。",
+      story: "清晨，城市天际线被第一缕阳光照亮。镜头掠过街道、行人和正在启动的店铺，旁白讲述这座城市从夜色中醒来。随后画面切到地铁、办公室和街边咖啡，展现高效而温暖的生活节奏。傍晚，灯光逐一点亮，主角站在观景平台回望城市，旁白收束：每一次出发，都让城市更有光。",
       key_elements: [
         {
           type: "scene",
@@ -1437,7 +1437,7 @@
     function renderAll() {
       renderForm();
       renderStages();
-      renderScript();
+      renderStory();
       renderElements();
       renderSceneTabs();
       renderSceneDetail();
@@ -1487,8 +1487,8 @@
       $("#stageHint").textContent = `当前查看：${activeStage.key}`;
     }
 
-    function renderScript() {
-      $("#scriptBox").textContent = app.state.script;
+    function renderStory() {
+      $("#storyBox").textContent = app.state.story;
     }
 
     function renderElements() {
@@ -1640,9 +1640,9 @@
       app.state.production_plan.duration_seconds = Number($("#duration").value) || 15;
       app.state.production_plan.requirements = requirements;
       app.state.asset_library_path = $("#assetPath").value.trim();
-      app.state.script = app.state.script.replace(/^.*?。/, `围绕“${app.state.user_request}”，先建立清晰的视觉主线。`);
+      app.state.story = app.state.story.replace(/^.*?。/, `围绕“${app.state.user_request}”，先建立清晰的视觉主线。`);
       showToast("预览已根据表单内容更新");
-      renderScript();
+      renderStory();
       renderSummary();
     }
 

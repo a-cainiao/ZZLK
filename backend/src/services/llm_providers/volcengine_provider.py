@@ -9,6 +9,17 @@ from services.json_utils import extract_finish_reason, extract_response_text, ex
 from services.llm_types import LLMRawResult
 
 
+def _load_ark_client_class() -> type[Any]:
+    try:
+        from volcenginesdkarkruntime import Ark
+
+        return Ark
+    except ImportError:
+        from volcenginesdkarkruntime._client import Ark
+
+        return Ark
+
+
 class VolcEngineArkLLMProvider(BaseLLMProvider):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -16,7 +27,7 @@ class VolcEngineArkLLMProvider(BaseLLMProvider):
 
     def invoke(self, *, system_prompt: str, user_prompt: str, purpose: str) -> LLMRawResult:
         if self._client is None:
-            from volcenginesdkarkruntime import Ark
+            Ark = _load_ark_client_class()
 
             self._client = Ark(
                 base_url=self.settings.base_url or "https://ark.cn-beijing.volces.com/api/v3",
@@ -42,8 +53,9 @@ class VolcEngineArkLLMProvider(BaseLLMProvider):
             "model": self.settings.model,
             "input": input_messages,
             "temperature": self.settings.temperature,
-            "max_output_tokens": self.settings.max_tokens,
         }
+        if self.settings.max_tokens is not None:
+            request_kwargs["max_output_tokens"] = self.settings.max_tokens
         try:
             response = self._client.responses.create(**request_kwargs)
         except TypeError:

@@ -10,7 +10,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = BACKEND_ROOT / "src"
 sys.path.insert(0, str(SRC_DIR))
 
-from services.json_utils import extract_response_text, parse_json_strict, parse_json_value  # noqa: E402
+from services.json_utils import extract_finish_reason, extract_response_text, parse_json_strict, parse_json_value  # noqa: E402
 
 
 class ParseJsonValueTests(unittest.TestCase):
@@ -51,6 +51,14 @@ class ParseJsonValueTests(unittest.TestCase):
     def test_extracts_text_from_responses_content_blocks(self) -> None:
         response = {"output": [{"content": [{"type": "output_text", "text": "hello"}]}]}
         self.assertEqual(extract_response_text(response), "hello")
+
+    def test_extracts_responses_incomplete_reason(self) -> None:
+        response = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+        self.assertEqual(extract_finish_reason(response), "max_output_tokens")
+
+    def test_extracts_nested_responses_incomplete_reason(self) -> None:
+        response = {"output": [{"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}]}
+        self.assertEqual(extract_finish_reason(response), "max_output_tokens")
 
 
 if __name__ == "__main__":

@@ -14,9 +14,9 @@
 | 节点名 | 文件 | 功能 |
 | --- | --- | --- |
 | init | `backend/src/graphs/graph.py` | 初始化工作流配置 |
-| script_gen | `backend/src/graphs/nodes/script_gen_node.py` | 生成剧本 |
-| extract_elements | `backend/src/graphs/nodes/extract_elements_node.py` | 提取角色/场景/物体 |
-| storyboard | `backend/src/graphs/nodes/storyboard_node.py` | 生成结构化分镜 |
+| outline_gen | `backend/src/graphs/nodes/outline_gen_node.py` | 生成视频/故事大纲 |
+| story_gen | `backend/src/graphs/nodes/story_gen_node.py` | 基于大纲生成完整故事/视频内容，并提取关键角色/场景/物体 |
+| storyboard | `backend/src/graphs/nodes/storyboard_node.py` | 生成结构化分镜脚本 |
 | generate_ref_images | `backend/src/graphs/nodes/generate_ref_images_node.py` | 生成每个分镜的参考图工件 |
 | retry_loop | `backend/src/graphs/loop_graph_retry.py` | 生成视频片段并质检重试 |
 | video_integration | `backend/src/graphs/nodes/video_integration_node.py` | 整合最终视频工件 |
@@ -33,8 +33,8 @@
 
 ```text
 user_request
-  -> script_gen
-  -> extract_elements
+  -> outline_gen
+  -> story_gen
   -> storyboard
   -> generate_ref_images
   -> retry_loop_subgraph

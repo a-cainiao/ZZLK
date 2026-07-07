@@ -18,6 +18,20 @@ def _match_elements(scene_desc: str, element_names: list[str]) -> list[str]:
     return matched
 
 
+def _scene_text_for_matching(scene: object) -> str:
+    return " ".join(
+        str(getattr(scene, field, "") or "")
+        for field in [
+            "title",
+            "scene",
+            "description",
+            "visual_action",
+            "ai_visual_prompt",
+            "caption",
+        ]
+    )
+
+
 def generate_ref_images_node(state: GlobalState) -> dict:
     media = get_media_service(model_config_for_stage(state, "generate_ref_images"))
     asset_service = get_asset_library_service()
@@ -34,11 +48,13 @@ def generate_ref_images_node(state: GlobalState) -> dict:
                 references.append(previous)
                 continue
 
-        matched = _match_elements(scene.description, element_names)
+        scene_text = _scene_text_for_matching(scene)
+        scene_prompt = scene.ai_visual_prompt or scene.description
+        matched = _match_elements(scene_text, element_names)
         asset_matches = asset_service.match_assets(
             scene_text=" ".join(
                 [
-                    scene.description,
+                    scene_text,
                     state.production_plan.style,
                     " ".join(scene.requirements),
                     feedback_context(state.human_feedback, stage="generate_ref_images", scene_index=scene.scene_index),
@@ -56,7 +72,7 @@ def generate_ref_images_node(state: GlobalState) -> dict:
         )
         prompt_values = {
             "scene_index": scene.scene_index,
-            "scene_description": scene.description,
+            "scene_description": scene_prompt,
             "style_hint": style_hint,
             "matched_elements": "、".join(matched) if matched else "无",
             "production_plan": state.production_plan.model_dump(),
@@ -76,7 +92,7 @@ def generate_ref_images_node(state: GlobalState) -> dict:
         )
         asset_reference_urls = [item.url or item.path for item in asset_matches if item.url or item.path]
         generated_keywords = build_keywords(
-            scene.description,
+            scene_text,
             style_hint,
             " ".join(state.common_video_requirements),
             scene_feedback,
@@ -84,7 +100,7 @@ def generate_ref_images_node(state: GlobalState) -> dict:
         references.append(
             ReferenceImageSet(
                 scene_index=scene.scene_index,
-                description=scene.description,
+                description=scene_prompt,
                 first_frame_url=first_frame_url,
                 last_frame_url=last_frame_url,
                 reference_urls=[*asset_reference_urls, first_frame_url, last_frame_url],

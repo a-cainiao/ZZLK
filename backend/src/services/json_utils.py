@@ -105,6 +105,9 @@ def extract_finish_reason(value: Any) -> str | None:
     finish_reason = data.get("finish_reason")
     if isinstance(finish_reason, str):
         return finish_reason
+    incomplete_reason = _extract_incomplete_reason(data)
+    if incomplete_reason:
+        return incomplete_reason
     choices = data.get("choices")
     if isinstance(choices, list) and choices:
         first = choices[0]
@@ -115,6 +118,21 @@ def extract_finish_reason(value: Any) -> str | None:
         first = output[0]
         if isinstance(first, dict) and isinstance(first.get("finish_reason"), str):
             return first["finish_reason"]
+        for item in output:
+            if isinstance(item, dict):
+                incomplete_reason = _extract_incomplete_reason(item)
+                if incomplete_reason:
+                    return incomplete_reason
+    return None
+
+
+def _extract_incomplete_reason(data: dict[str, Any]) -> str | None:
+    details = data.get("incomplete_details")
+    if isinstance(details, dict) and isinstance(details.get("reason"), str):
+        return details["reason"]
+    status = data.get("status")
+    if status == "incomplete":
+        return "incomplete"
     return None
 
 
