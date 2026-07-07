@@ -71,6 +71,12 @@ class VideoGenerationSettings(BaseModel):
     generate_audio: bool = True
     camera_fixed: bool = False
     max_wait_time: int = 900
+    poll_interval: int = 10
+    return_last_frame: bool = True
+    service_tier: Literal["default", "flex"] = "default"
+    callback_url: str | None = None
+    api_key: str | None = None
+    base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
 
 
 class ImageGenerationSettings(BaseModel):
@@ -245,6 +251,13 @@ def get_settings() -> AppSettings:
         generate_audio=_env_bool("VIDEO_GENERATE_AUDIO", True),
         camera_fixed=_env_bool("VIDEO_CAMERA_FIXED", False),
         max_wait_time=_env_int("VIDEO_MAX_WAIT_TIME", 900),
+        poll_interval=_env_int("VIDEO_POLL_INTERVAL", 10),
+        return_last_frame=_env_bool("VIDEO_RETURN_LAST_FRAME", True),
+        service_tier=_env_str("VIDEO_SERVICE_TIER", "default"),
+        callback_url=_env_str("VIDEO_CALLBACK_URL"),
+        api_key=_env_str("VOLCENGINE_API_KEY") or _env_str("ARK_API_KEY"),
+        base_url=_env_str("VOLCENGINE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
+        or "https://ark.cn-beijing.volces.com/api/v3",
     )
 
     image = ImageGenerationSettings(

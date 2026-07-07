@@ -52,6 +52,43 @@ def _reference_by_scene(references: list[ReferenceImageSet]) -> dict[int, Refere
     return {item.scene_index: item for item in references}
 
 
+def _compose_seedance_video_prompt(
+    *,
+    scene: StoryboardScene,
+    requirements: list[str],
+    production_plan: ProductionPlan,
+    common_requirements: list[str],
+    scene_feedback: str,
+) -> str:
+    base_visual = scene.ai_visual_prompt or scene.description
+    lines = [
+        f"生成一个{scene.duration or get_settings().workflow.default_duration}秒视频镜头。",
+        f"画面主体与环境：{base_visual}",
+        f"单一动作：{scene.visual_action or base_visual}",
+        f"景别与构图：{scene.shot_type}，{production_plan.video_ratio or '9:16'}构图，主体居中，头部和关键物体不要贴边。",
+        f"运镜：{scene.camera_movement or '自然稳定'}。",
+    ]
+    if production_plan.style:
+        lines.append(f"整体风格：{production_plan.style}。")
+    if scene.dialogue_or_voiceover:
+        lines.append(f"台词/旁白参考：{scene.dialogue_or_voiceover}")
+    if scene.sfx:
+        lines.append(f"声音氛围：{scene.sfx}")
+    if scene.caption:
+        lines.append(f"字幕与卖点仅供后期叠加，不要生成在画面中：{scene.caption}")
+    if requirements:
+        lines.append(f"生成要求：{'；'.join(requirements)}")
+    if common_requirements:
+        lines.append(f"通用约束：{'；'.join(common_requirements)}")
+    if production_plan.negative_prompts:
+        lines.append(f"避免：{'；'.join(production_plan.negative_prompts)}")
+    if scene_feedback:
+        lines.append(f"人工反馈：{scene_feedback}")
+    lines.append("纯净画面，无字幕、无水印、无二维码、无电话、无乱码文字；人物手指自然，主体身份、服装、场景和参考图保持一致。")
+    lines.append("如请求中包含参考图片，请按图片1、图片2的顺序理解素材，不要使用文件名或素材ID来指代画面内容。")
+    return "\n".join(line for line in lines if line)
+
+
 def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
     media = get_media_service(state.stage_model_config)
     settings = get_settings().workflow
@@ -94,7 +131,13 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         reference_urls = ref.reference_urls if ref else []
         requirements = list(dict.fromkeys([*scene.requirements, *state.production_plan.requirements, *state.common_video_requirements]))
         scene_feedback = feedback_context(state.human_feedback, stage="retry_loop", scene_index=scene.scene_index)
-        video_description = scene.ai_visual_prompt or scene.description
+        video_description = _compose_seedance_video_prompt(
+            scene=scene,
+            requirements=requirements,
+            production_plan=state.production_plan,
+            common_requirements=state.common_video_requirements,
+            scene_feedback=scene_feedback,
+        )
         result = media.generate_video(
             scene_index=scene.scene_index,
             description=video_description,

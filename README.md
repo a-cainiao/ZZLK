@@ -109,11 +109,39 @@ LLM_MODEL=gpt-4.1-mini
 MEDIA_PROVIDER=mock
 ```
 
+## 使用火山方舟视频生成
+
+`.env` 中将媒体后端切到方舟，密钥仍只从环境变量读取：
+
+```env
+MEDIA_PROVIDER=volcengine
+VOLCENGINE_API_KEY=
+VOLCENGINE_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
+VIDEO_MODEL=doubao-seedance-2-0-260128
+VIDEO_GENERATION_MODE=first_last_frame
+VIDEO_RATIO=adaptive
+VIDEO_RESOLUTION=720p
+VIDEO_DURATION=5
+VIDEO_RETURN_LAST_FRAME=true
+VIDEO_POLL_INTERVAL=10
+VIDEO_MAX_WAIT_TIME=900
+```
+
+`VIDEO_GENERATION_MODE` 可选：
+
+- `first_last_frame`: 首尾帧图生视频，适合强叙事衔接
+- `first_frame_only`: 首帧图生视频，适合从单张参考图动起来
+- `reference_image`: Seedance 2.0 多参考图生视频，最多按顺序传入 9 张图片
+- `text_only`: 文生视频
+
+图生视频建议让输入图比例贴近输出比例；使用 Seedance 2.0 时可优先设置 `VIDEO_RATIO=adaptive`，降低首尾帧和输出尺寸不一致导致的画面跳变风险。项目内沉淀的调用技巧见 `skills/seedance-i2v-workflow/SKILL.md`。
+
 旧 JSON 中的非敏感配置已迁移到 `.env.example`，包括：
 
 - `LLM_MODEL`、`OPENAI_BASE_URL`、`LLM_TEMPERATURE`、`LLM_MAX_TOKENS`
 - `VIDEO_MODEL`、`VIDEO_GENERATION_MODE`、`VIDEO_RESOLUTION`、`VIDEO_RATIO`、`VIDEO_DURATION`
 - `VIDEO_WATERMARK`、`VIDEO_GENERATE_AUDIO`、`VIDEO_CAMERA_FIXED`、`VIDEO_MAX_WAIT_TIME`
+- `VIDEO_POLL_INTERVAL`、`VIDEO_RETURN_LAST_FRAME`、`VIDEO_SERVICE_TIER`、`VIDEO_CALLBACK_URL`
 - `IMAGE_MODEL`、`IMAGE_SIZE`、`IMAGE_WATERMARK`、`IMAGE_REFERENCE_COUNT`
 - `MAX_RETRIES`、`MIN_QUALITY_SCORE`、`DEFAULT_DURATION`、`PARALLEL_VIDEO_WORKERS`
 - `STORAGE_PROVIDER`、`DATABASE_URL`、`MYSQL_*`、`OBJECT_STORAGE_*`、`REDIS_*`

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedance I2V Workflow"
+  short_description: "Tune Seedance video prompts and Ark tasks."
+  default_prompt: "Use $seedance-i2v-workflow to tune a storyboard scene into a stable Seedance image-to-video request."
