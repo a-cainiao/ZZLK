@@ -139,10 +139,13 @@ class ReferenceImageSet(BaseModel):
     description: str = ""
     first_frame_url: str | None = None
     last_frame_url: str | None = None
+    first_frame_local_path: str = ""
+    last_frame_local_path: str = ""
     reference_urls: list[str] = Field(default_factory=list)
     matched_elements: list[str] = Field(default_factory=list)
     matched_assets: list[AssetMatch] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    generation_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class VideoSegment(BaseModel):

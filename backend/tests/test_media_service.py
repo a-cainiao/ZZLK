@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -10,7 +11,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = BACKEND_ROOT / "src"
 sys.path.insert(0, str(SRC_DIR))
 
-from services.media import MediaService  # noqa: E402
+from services.media import MediaService, _extract_image_b64, _extract_image_url  # noqa: E402
 
 
 class MediaServiceTests(unittest.TestCase):
@@ -48,6 +49,115 @@ class MediaServiceTests(unittest.TestCase):
         self.assertEqual(len(content), 10)
         self.assertTrue(all(item["role"] == "reference_image" for item in content[1:]))
         self.assertEqual(content[-1]["image_url"]["url"], "https://example.com/8.png")
+
+    def test_extract_image_url_from_openai_compatible_shape(self) -> None:
+        self.assertEqual(
+            _extract_image_url({"data": [{"url": "https://example.com/image.png"}]}),
+            "https://example.com/image.png",
+        )
+
+    def test_extract_image_b64_from_openai_compatible_shape(self) -> None:
+        self.assertEqual(_extract_image_b64({"data": [{"b64_json": "abc"}]}), "abc")
+
+    def test_volcengine_reference_image_returns_real_url(self) -> None:
+        service = MediaService()
+        service.settings = service.settings.model_copy(update={"provider": "volcengine"})
+        service.video_settings = service.video_settings.model_copy(update={"api_key": "test-key"})
+        service.image_settings = service.image_settings.model_copy(update={"save_remote": False})
+
+        with patch.object(
+            service,
+            "_requests_generate_image",
+            return_value={"data": [{"url": "https://example.com/generated.png"}]},
+        ), patch.object(service, "_write_json", return_value="file:///metadata.json") as write_json:
+            image_url = service.generate_reference_image(
+                scene_index=1,
+                prompt="test prompt",
+                image_type="first_frame",
+            )
+
+        self.assertEqual(image_url, "https://example.com/generated.png")
+        self.assertEqual(write_json.call_args.args[2]["kind"], "volcengine_reference_image")
+
+    def test_seedream_payload_supports_reference_images_and_sequence(self) -> None:
+        service = MediaService()
+
+        payload = service._build_seedream_image_payload(
+            prompt="生成两张连续分镜",
+            reference_urls=["https://example.com/a.png", "data:image/png;base64,abc"],
+            sequential=True,
+            max_images=2,
+        )
+
+        self.assertEqual(payload["response_format"], "url")
+        self.assertEqual(payload["output_format"], "jpeg")
+        self.assertEqual(payload["image"], ["https://example.com/a.png", "data:image/png;base64,abc"])
+        self.assertEqual(payload["sequential_image_generation"], "auto")
+        self.assertEqual(payload["sequential_image_generation_options"], {"max_images": 2})
+        self.assertEqual(payload["optimize_prompt_options"], {"mode": "standard"})
+
+    def test_reference_image_pair_limits_inputs_and_uses_sequential_generation(self) -> None:
+        service = MediaService()
+        service.settings = service.settings.model_copy(update={"provider": "volcengine"})
+        service.video_settings = service.video_settings.model_copy(update={"api_key": "test-key"})
+        service.image_settings = service.image_settings.model_copy(update={"save_remote": False})
+        refs = [f"https://example.com/ref-{index}.png" for index in range(20)]
+
+        with patch.object(
+            service,
+            "_requests_generate_image",
+            return_value={
+                "data": [
+                    {"url": "https://example.com/first.png", "size": "1600x2848"},
+                    {"url": "https://example.com/last.png", "size": "1600x2848"},
+                ]
+            },
+        ) as request, patch.object(service, "_write_json", return_value="file:///metadata.json"):
+            first, last = service.generate_reference_image_pair(
+                scene_index=1,
+                pair_prompt="pair",
+                first_frame_prompt="first",
+                last_frame_prompt="last",
+                reference_urls=refs,
+            )
+
+        self.assertEqual(first.url, "https://example.com/first.png")
+        self.assertEqual(last.url, "https://example.com/last.png")
+        payload = request.call_args.args[0]
+        self.assertEqual(len(payload["image"]), 13)
+        self.assertEqual(payload["sequential_image_generation"], "auto")
+        self.assertEqual(payload["sequential_image_generation_options"]["max_images"], 2)
+
+    def test_reference_image_pair_falls_back_when_sequence_returns_one_image(self) -> None:
+        service = MediaService()
+        service.settings = service.settings.model_copy(update={"provider": "volcengine"})
+        service.video_settings = service.video_settings.model_copy(update={"api_key": "test-key"})
+        service.image_settings = service.image_settings.model_copy(update={"save_remote": False})
+
+        with patch.object(
+            service,
+            "_requests_generate_image",
+            side_effect=[
+                {"data": [{"url": "https://example.com/first.png", "size": "1600x2848"}]},
+                {"data": [{"url": "https://example.com/last.png", "size": "1600x2848"}]},
+            ],
+        ) as request, patch.object(service, "_write_json", return_value="file:///metadata.json"):
+            first, last = service.generate_reference_image_pair(
+                scene_index=1,
+                pair_prompt="pair",
+                first_frame_prompt="first",
+                last_frame_prompt="last",
+                reference_urls=["https://example.com/ref.png"],
+            )
+
+        self.assertEqual(first.url, "https://example.com/first.png")
+        self.assertEqual(last.url, "https://example.com/last.png")
+        fallback_payload = request.call_args_list[1].args[0]
+        self.assertNotIn("sequential_image_generation", fallback_payload)
+        self.assertEqual(
+            fallback_payload["image"],
+            ["https://example.com/first.png", "https://example.com/ref.png"],
+        )
 
 
 if __name__ == "__main__":

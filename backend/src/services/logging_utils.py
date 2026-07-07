@@ -42,6 +42,10 @@ def reset_run_id(token: contextvars.Token[str]) -> None:
     _run_id_var.reset(token)
 
 
+def current_run_id() -> str:
+    return _run_id_var.get()
+
+
 def configure_logging(
     *,
     level: str = "INFO",

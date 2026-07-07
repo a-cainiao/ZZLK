@@ -6,6 +6,7 @@ from graphs.state import GlobalState, ReferenceImageSet
 from services.assets import build_keywords, get_asset_library_service
 from services.llm import render_prompt
 from services.media import get_media_service
+from settings import get_settings
 
 
 def _match_elements(scene_desc: str, element_names: list[str]) -> list[str]:
@@ -36,8 +37,52 @@ def _scene_text_for_matching(scene: object) -> str:
     )
 
 
+def _asset_reference_instructions(asset_matches: list[object]) -> str:
+    lines: list[str] = []
+    for index, item in enumerate(asset_matches[:13], start=1):
+        name = str(getattr(item, "name", "") or "素材")
+        asset_type = str(getattr(item, "type", "") or "reference")
+        if asset_type in {"role", "supporting_role"}:
+            intent = "保持人物形象、年龄感、发型、服饰和气质"
+        elif asset_type == "scene":
+            intent = "保持场景布局、空间关系、光线和环境质感"
+        elif asset_type == "object":
+            intent = "保持物体款式、材质、颜色和数量"
+        elif asset_type == "style":
+            intent = "保持整体画风、配色、光影和质感"
+        else:
+            intent = "提取与本镜头相关的视觉特征"
+        lines.append(f"参考图{index}：{name}（{asset_type}），用于{intent}。")
+    return "\n".join(lines) if lines else "无参考图输入。"
+
+
+def _matched_element_summary(matched: list[str], key_elements: list[object]) -> str:
+    by_name = {str(getattr(item, "name", "")): item for item in key_elements}
+    lines: list[str] = []
+    for name in matched:
+        item = by_name.get(name)
+        description = str(getattr(item, "description", "") or "")
+        lines.append(f"{name}：{description}" if description else name)
+    return "\n".join(lines) if lines else "无固定角色/场景/物体命中。"
+
+
+def _production_plan_summary(state: GlobalState) -> str:
+    plan = state.production_plan
+    parts = [
+        f"标题：{plan.title}" if plan.title else "",
+        f"风格：{plan.style}" if plan.style else "",
+        f"品类：{plan.content_type}" if plan.content_type else "",
+        f"平台：{plan.target_platform}",
+        f"画幅：{plan.video_ratio}",
+        f"分辨率：{plan.resolution}",
+        f"要求：{'；'.join(plan.requirements)}" if plan.requirements else "",
+    ]
+    return "\n".join(part for part in parts if part)
+
+
 def generate_ref_images_node(state: GlobalState) -> dict:
     media = get_media_service(model_config_for_stage(state, "generate_ref_images"))
+    image_settings = get_settings().image
     asset_service = get_asset_library_service()
     prompt = load_prompt("reference_image")
     element_names = [item.name for item in state.key_elements]
@@ -82,22 +127,37 @@ def generate_ref_images_node(state: GlobalState) -> dict:
             "motion_between_frames": scene.motion_between_frames or scene.visual_action,
             "style_hint": style_hint,
             "matched_elements": "、".join(matched) if matched else "无",
-            "production_plan": state.production_plan.model_dump(),
-            "common_video_requirements": state.common_video_requirements,
-            "matched_assets": [item.model_dump() for item in asset_matches],
+            "matched_element_summary": _matched_element_summary(matched, state.key_elements),
+            "production_plan_summary": _production_plan_summary(state),
+            "common_video_requirements": "；".join(state.common_video_requirements) or "无",
+            "matched_assets_summary": _asset_reference_instructions(asset_matches),
+            "negative_prompts": "；".join(state.production_plan.negative_prompts) or "无水印；避免错误文字；人物手指正常",
             "human_feedback": scene_feedback,
         }
-        first_frame_url = media.generate_reference_image(
-            scene_index=scene.scene_index,
-            prompt=render_prompt(prompt.section("first_frame"), prompt_values),
-            image_type="first_frame",
-        )
-        last_frame_url = media.generate_reference_image(
-            scene_index=scene.scene_index,
-            prompt=render_prompt(prompt.section("last_frame"), prompt_values),
-            image_type="last_frame",
-        )
         asset_reference_urls = [item.url or item.path for item in asset_matches if item.url or item.path]
+        first_artifact = None
+        first_frame_url = None
+        last_frame_url = None
+        last_artifact = None
+        if image_settings.reference_frame_mode == "first_last_frame":
+            first_artifact, last_artifact = media.generate_reference_image_pair(
+                scene_index=scene.scene_index,
+                pair_prompt=render_prompt(prompt.section("frame_pair"), prompt_values),
+                first_frame_prompt=render_prompt(prompt.section("first_frame"), prompt_values),
+                last_frame_prompt=render_prompt(prompt.section("last_frame"), prompt_values),
+                reference_urls=asset_reference_urls,
+            )
+            first_frame_url = first_artifact.url
+            last_frame_url = last_artifact.url if last_artifact else None
+        else:
+            first_artifact = media.generate_reference_image_artifact(
+                scene_index=scene.scene_index,
+                prompt=render_prompt(prompt.section("first_frame"), prompt_values),
+                image_type="first_frame",
+                reference_urls=asset_reference_urls,
+            )
+            first_frame_url = first_artifact.url
+        generated_reference_urls = [url for url in [first_frame_url, last_frame_url] if url]
         generated_keywords = build_keywords(
             scene_text,
             style_hint,
@@ -110,10 +170,19 @@ def generate_ref_images_node(state: GlobalState) -> dict:
                 description=scene_prompt,
                 first_frame_url=first_frame_url,
                 last_frame_url=last_frame_url,
-                reference_urls=[*asset_reference_urls, first_frame_url, last_frame_url],
+                first_frame_local_path=first_artifact.local_path,
+                last_frame_local_path=last_artifact.local_path if last_artifact else "",
+                reference_urls=[*asset_reference_urls, *generated_reference_urls],
                 matched_elements=matched,
                 matched_assets=asset_matches,
                 keywords=generated_keywords,
+                generation_metadata={
+                    "reference_frame_mode": image_settings.reference_frame_mode,
+                    "reference_pair_mode": image_settings.reference_pair_mode,
+                    "first_frame": first_artifact.__dict__,
+                    "last_frame": last_artifact.__dict__ if last_artifact else None,
+                    "asset_reference_count": len(asset_reference_urls),
+                },
             )
         )
 

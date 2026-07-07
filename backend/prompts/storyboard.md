@@ -73,9 +73,9 @@
 - `shot_function`: 填写本镜头在品类策略中的功能，例如 `hook`、`detail`、`proof`、`reaction`、`cta`。
 - `description`: 给导演和剪辑看的自然语言描述，不要写成长段故事。
 - `visual_action`: 只写一个动作点。多个动作必须拆镜头。
-- `ai_visual_prompt`: 给参考图使用，按“主体/身份特征 + 场景环境 + 单一动作状态 + 景别构图 + 光线色彩 + 风格质感”组织，不写字幕、价格、二维码、电话、品牌水印。
-- `first_frame_intent`: 写一个静态可生成的起始状态，主体和关键物体位置明确。
-- `last_frame_intent`: 写一个静态可生成的结束状态，必须和首帧同人物、同服装、同场景、同关键物体。
+- `ai_visual_prompt`: 给参考图使用，按“主体/身份特征 + 场景环境 + 单一动作状态 + 景别构图 + 光线色彩 + 风格质感”组织，不写字幕、价格、二维码、电话、品牌水印。必须包含可复用的视觉锚点，例如人物年龄段、发型服装、道具数量、场景布局、光线方向。
+- `first_frame_intent`: 写一个静态可生成的起始状态，主体和关键物体位置明确。不要只写“起始画面”，必须写清同一镜头内要锁定的人物、服装、场景、道具、景别和构图。
+- `last_frame_intent`: 写一个静态可生成的结束状态，必须和首帧同人物、同服装、同场景、同关键物体、同镜头距离、同光线，只允许动作状态不同。不要只写“结束画面”。
 - `motion_between_frames`: 写首尾帧之间唯一运动，例如“镜头缓慢推近，人物轻轻抬头看向产品”。不要同时写多个动作。
 - `seedance_prompt`: 给 Seedance 图生视频直接使用。必须引用参考素材时使用“图片1、图片2、视频1”这类顺序称呼，不要使用素材ID、文件名或URL。必须包含纯净画面、无字幕、无水印、无二维码、无乱码文字等约束。
 - `caption`: 所有精确文字、价格、卖点、CTA、店名、活动信息都放这里，后期叠加。
@@ -93,6 +93,7 @@
 - 不要要求 AI 在画面里自然生成中文招牌、价格牌、二维码、电话、复杂文字或精确可读文字。
 - 首帧/首尾帧图生视频镜头应避免大幅形变、突然换景、夸张变焦和复杂多人同步动作。
 - 如果需要大动作、转场、换装、换景、多人互动，拆成多个短镜头。
+- 面向 Seedream 组图生成时，首帧和尾帧必须像同一个镜头的两张连续参考图；不要让尾帧变成重新构图、重新选角或另一个场景。
 - 必须返回合法 JSON 数组。
 
 ## User
@@ -106,7 +107,7 @@
 2. 根据品类策略填写 shot_function，不要所有镜头都写成同一种功能
 3. 按剧情合理拆分分镜数量，镜头编号从1开始连续递增
 4. 每个分镜只写一个主要动作或一个核心信息点
-5. 输出 ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt
+5. 输出 ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt；首尾帧字段必须写成同一镜头下的两个静态状态
 6. seedance_prompt 必须可直接用于图生视频，强调主体、场景、单一动作、首尾状态、构图、光线、运镜和纯净画面约束
 7. 中文价格、卖点、口号、互动引导写入 caption 字段，并在 requirements 里注明“文字后期叠加”
 8. 每个分镜必须包含 title、scene、description、duration、shot_type、camera_movement、visual_action、ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt、dialogue_or_voiceover、sfx、caption、editing_note、requirements 字段

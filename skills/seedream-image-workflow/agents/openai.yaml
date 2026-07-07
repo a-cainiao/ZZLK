@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedream Image Workflow"
+  short_description: "Optimize Seedream reference-image generation."
+  default_prompt: "Use this skill when optimizing Seedream image prompts, reference-image inputs, sequential image generation, and local image artifact persistence in this project."

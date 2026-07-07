@@ -82,8 +82,14 @@ class VideoGenerationSettings(BaseModel):
 class ImageGenerationSettings(BaseModel):
     model: str = "doubao-seedream-5-0-260128"
     size: str = "2K"
+    response_format: Literal["url", "b64_json"] = "url"
+    output_format: str | None = "jpeg"
+    optimize_prompt_mode: Literal["standard", "fast"] | None = "standard"
     watermark: bool = False
     reference_count: int = 4
+    reference_frame_mode: Literal["first_last_frame", "first_frame_only"] = "first_last_frame"
+    reference_pair_mode: Literal["sequential_pair", "independent"] = "sequential_pair"
+    save_remote: bool = True
 
 
 class WorkflowSettings(BaseModel):
@@ -263,8 +269,14 @@ def get_settings() -> AppSettings:
     image = ImageGenerationSettings(
         model=_env_str("IMAGE_MODEL", "doubao-seedream-5-0-260128"),
         size=_env_str("IMAGE_SIZE", "2K"),
+        response_format=_env_str("IMAGE_RESPONSE_FORMAT", "url"),
+        output_format=_env_str("IMAGE_OUTPUT_FORMAT", "jpeg"),
+        optimize_prompt_mode=_env_str("IMAGE_OPTIMIZE_PROMPT_MODE", "standard"),
         watermark=_env_bool("IMAGE_WATERMARK", False),
         reference_count=_env_int("IMAGE_REFERENCE_COUNT", 4),
+        reference_frame_mode=_env_str("IMAGE_REFERENCE_FRAME_MODE", "first_last_frame"),
+        reference_pair_mode=_env_str("IMAGE_REFERENCE_PAIR_MODE", "sequential_pair"),
+        save_remote=_env_bool("IMAGE_SAVE_REMOTE", True),
     )
 
     workflow = WorkflowSettings(
