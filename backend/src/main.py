@@ -24,7 +24,7 @@ from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanF
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
 from services.logging_utils import configure_logging, reset_run_id, set_run_id
-from services.storage import check_mysql, check_redis
+from services.storage import check_mysql, check_redis, persist_asset_items, persist_workflow_snapshot
 from settings import get_settings
 
 
@@ -73,6 +73,7 @@ class GraphService:
         started_at = perf_counter()
         logger.info("工作流开始")
         try:
+            _persist_snapshot(run_id=run_id, status="running", request_payload=payload)
             result = await main_graph.ainvoke(
                 payload,
                 config={"configurable": {"thread_id": run_id}},
@@ -86,10 +87,21 @@ class GraphService:
                     bool(result.get("final_video_url")),
                     (result.get("quality_report") or {}).get("is_passed"),
                 )
+                _persist_snapshot(run_id=run_id, status="success", request_payload=payload, result_payload=result)
             return result
         except StageExecutionError as exc:
             logger.warning("工作流阶段失败 run_id={} stage={} stage_name={}", run_id, exc.execution.stage, stage_label(exc.execution.stage))
-            return _failure_result(run_id=run_id, stage_error=exc)
+            result = _failure_result(run_id=run_id, stage_error=exc)
+            _persist_snapshot(run_id=run_id, status="failed", request_payload=payload, result_payload=result)
+            return result
+        except Exception as exc:
+            _persist_snapshot(
+                run_id=run_id,
+                status="failed",
+                request_payload=payload,
+                result_payload={"run_id": run_id, "error": str(exc)},
+            )
+            raise
         finally:
             self.running_tasks.pop(run_id, None)
             reset_run_id(token)
@@ -100,6 +112,8 @@ class GraphService:
         started_at = perf_counter()
         logger.info("流式工作流开始")
         try:
+            _persist_snapshot(run_id=run_id, status="running", request_payload=payload)
+            snapshot = dict(payload)
             async for event in main_graph.astream(
                 payload,
                 config={"configurable": {"thread_id": run_id}},
@@ -108,8 +122,20 @@ class GraphService:
                 if isinstance(event, dict):
                     nodes = ",".join(f"{node}({stage_label(node)})" for node in event)
                     logger.info("流式事件 nodes={}", nodes)
+                    for update in event.values():
+                        if isinstance(update, dict):
+                            snapshot.update(to_plain_data(update))
                 yield f"event: message\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
             logger.info("流式工作流完成 duration_ms={}", round((perf_counter() - started_at) * 1000, 2))
+            _persist_snapshot(run_id=run_id, status="success", request_payload=payload, result_payload=snapshot)
+        except Exception as exc:
+            _persist_snapshot(
+                run_id=run_id,
+                status="failed",
+                request_payload=payload,
+                result_payload={"run_id": run_id, "error": str(exc)},
+            )
+            raise
         finally:
             reset_run_id(token)
 
@@ -129,6 +155,11 @@ class GraphService:
                 state_patch=request.state_patch,
                 stage_input=request.stage_input,
             )
+            _persist_snapshot(
+                run_id=run_id,
+                status="running",
+                request_payload=to_plain_data(state.model_dump()),
+            )
             init_update = init_workflow_node(state)
             state = _merge_state(state, init_update)
             yield _sse("stage_update", {"run_id": run_id, "stage": "init", "update": to_plain_data(init_update)})
@@ -144,6 +175,7 @@ class GraphService:
                     result = to_plain_data(state.model_dump())
                     result["run_id"] = run_id
                     result["error"] = str(exc)
+                    _persist_snapshot(run_id=run_id, status="failed", request_payload=request.state, result_payload=result)
                     yield _sse("stage_error", {"run_id": run_id, "stage": stage, "error": str(exc), "result": result})
                     return
 
@@ -155,9 +187,16 @@ class GraphService:
                 stage_label(stage),
                 round((perf_counter() - started_at) * 1000, 2),
             )
+            _persist_snapshot(run_id=run_id, status="success", request_payload=request.state, result_payload=result)
             yield _sse("stage_complete", {"run_id": run_id, "stage": stage, "result": result})
         except Exception as exc:
             logger.exception("流式单节点运行失败 run_id={} stage={} stage_name={}", run_id, stage, stage_label(stage))
+            _persist_snapshot(
+                run_id=run_id,
+                status="failed",
+                request_payload=request.state,
+                result_payload={"run_id": run_id, "error": str(exc)},
+            )
             yield _sse("error", {"run_id": run_id, "stage": stage, "error": str(exc)})
         finally:
             reset_run_id(token)
@@ -178,6 +217,11 @@ class GraphService:
                 stage_input=request.stage_input,
                 resume_from_stage=stage,
             )
+            _persist_snapshot(
+                run_id=run_id,
+                status="running",
+                request_payload=to_plain_data(state.model_dump()),
+            )
 
             init_update = init_workflow_node(state)
             state = _merge_state(state, init_update)
@@ -194,6 +238,7 @@ class GraphService:
                     result = to_plain_data(state.model_dump())
                     result["run_id"] = run_id
                     result["error"] = str(exc)
+                    _persist_snapshot(run_id=run_id, status="failed", request_payload=request.state, result_payload=result)
                     return result
 
             result = to_plain_data(state.model_dump())
@@ -204,7 +249,16 @@ class GraphService:
                 bool(result.get("final_video_url")),
                 (result.get("quality_report") or {}).get("is_passed"),
             )
+            _persist_snapshot(run_id=run_id, status="success", request_payload=request.state, result_payload=result)
             return result
+        except Exception as exc:
+            _persist_snapshot(
+                run_id=run_id,
+                status="failed",
+                request_payload=request.state,
+                result_payload={"run_id": run_id, "error": str(exc)},
+            )
+            raise
         finally:
             reset_run_id(token)
 
@@ -223,6 +277,11 @@ class GraphService:
                 state_patch=request.state_patch,
                 stage_input=request.stage_input,
             )
+            _persist_snapshot(
+                run_id=run_id,
+                status="running",
+                request_payload=to_plain_data(state.model_dump()),
+            )
             init_update = init_workflow_node(state)
             state = _merge_state(state, init_update)
 
@@ -235,6 +294,7 @@ class GraphService:
                     result = to_plain_data(state.model_dump())
                     result["run_id"] = run_id
                     result["error"] = str(exc)
+                    _persist_snapshot(run_id=run_id, status="failed", request_payload=request.state, result_payload=result)
                     return result
 
             result = to_plain_data(state.model_dump())
@@ -246,7 +306,16 @@ class GraphService:
                 round((perf_counter() - started_at) * 1000, 2),
                 ",".join(result.keys()),
             )
+            _persist_snapshot(run_id=run_id, status="success", request_payload=request.state, result_payload=result)
             return result
+        except Exception as exc:
+            _persist_snapshot(
+                run_id=run_id,
+                status="failed",
+                request_payload=request.state,
+                result_payload={"run_id": run_id, "error": str(exc)},
+            )
+            raise
         finally:
             reset_run_id(token)
 
@@ -332,6 +401,21 @@ def _failure_result(*, run_id: str, stage_error: StageExecutionError) -> dict[st
         "stage_status": to_plain_data(stage_error.stage_status),
         "error": str(stage_error),
     }
+
+
+def _persist_snapshot(
+    *,
+    run_id: str,
+    status: str,
+    request_payload: dict[str, Any],
+    result_payload: dict[str, Any] | None = None,
+) -> None:
+    persist_workflow_snapshot(
+        run_id=run_id,
+        status=status,
+        request_payload=to_plain_data(request_payload),
+        result_payload=to_plain_data(result_payload or {}),
+    )
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -530,6 +614,7 @@ async def http_register_assets(payload: AssetRegisterRequest) -> dict[str, Any]:
         len(payload.uploaded_assets),
         len(assets),
     )
+    persist_asset_items(assets)
     return {"assets": [item.model_dump() for item in assets], "count": len(assets)}
 
 
