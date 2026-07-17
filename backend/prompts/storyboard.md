@@ -62,6 +62,7 @@
     "dialogue_or_voiceover": "同期声、人物台词或旁白，没有则为空字符串",
     "sfx": "环境音或动作音效，没有则为空字符串",
     "caption": "后期字幕/包装字/价格卖点，没有则为空字符串",
+    "post_production_notes": "后期需要叠加的贴纸、价格、CTA、音效或合规提示，没有则为空字符串",
     "editing_note": "剪辑目的、转场或节奏说明",
     "requirements": ["9:16竖屏构图", "主体居中", "字幕位于安全区", "文字后期叠加", "画面中不生成复杂中文文字"]
   }
@@ -72,25 +73,30 @@
 - `content_type`: 每个镜头都填写同一视频品类，除非视频本身是混合内容。
 - `shot_function`: 填写本镜头在品类策略中的功能，例如 `hook`、`detail`、`proof`、`reaction`、`cta`。
 - `description`: 给导演和剪辑看的自然语言描述，不要写成长段故事。
-- `visual_action`: 只写一个动作点。多个动作必须拆镜头。
+- `camera_movement`: 只描述摄像机如何运动，例如静止、推近、横移或跟拍；不能用人物动作代替运镜。`静止`表示机位固定，不表示人物或物体不动。
+- `visual_action`: 只写一个在 2-4 秒内能清楚看见的主体动作。多个动作必须拆镜头；除氛围空镜外，即使机位静止，主体也应有自然、可生成的动作。
 - `ai_visual_prompt`: 给参考图使用，按“主体/身份特征 + 场景环境 + 单一动作状态 + 景别构图 + 光线色彩 + 风格质感”组织，不写字幕、价格、二维码、电话、品牌水印。必须包含可复用的视觉锚点，例如人物年龄段、发型服装、道具数量、场景布局、光线方向。
 - `first_frame_intent`: 写一个静态可生成的起始状态，主体和关键物体位置明确。不要只写“起始画面”，必须写清同一镜头内要锁定的人物、服装、场景、道具、景别和构图。
 - `last_frame_intent`: 写一个静态可生成的结束状态，必须和首帧同人物、同服装、同场景、同关键物体、同镜头距离、同光线，只允许动作状态不同。不要只写“结束画面”。
 - `motion_between_frames`: 写首尾帧之间唯一运动，例如“镜头缓慢推近，人物轻轻抬头看向产品”。不要同时写多个动作。
 - `seedance_prompt`: 给 Seedance 图生视频直接使用。必须引用参考素材时使用“图片1、图片2、视频1”这类顺序称呼，不要使用素材ID、文件名或URL。必须包含纯净画面、无字幕、无水印、无二维码、无乱码文字等约束。
 - `caption`: 所有精确文字、价格、卖点、CTA、店名、活动信息都放这里，后期叠加。
+- `post_production_notes`: 写明仅由后期完成的工作，例如价格贴纸、按钮引导、角标、合规小字或音效节点；不得要求图像或视频模型在画面中生成这些内容。
 - `requirements`: 写清画幅、安全区、主体一致、文字后期叠加、AI 生成注意事项。
 
 # 通用约束
 
 - 分镜数量不要写死，应根据剧情长度、目标总时长、场景变化、动作密度和卖点节奏合理安排。
-- 每个分镜时长通常 2-4 秒，结尾落版可 3-5 秒，总时长优先控制在 15-30 秒。
+- 每个分镜时长通常 2-4 秒，结尾落版可 3-5 秒；若制作方案指定总时长，必须优先满足该时长，否则总时长优先控制在 15-30 秒。
 - 一个镜头只表达一个主要动作、一个情绪点或一个销售信息点。
 - 群像、排队、报价、切开、试用、反应、落版等必须拆成独立镜头。
+- 对 `product_demo`、`local_life` 等转化型内容，优先用产品细节、使用过程、产地/制作过程、分拣/发货等动态 B-roll 承接口播；连续的“人物正对镜头讲解、承诺或号召”最多 2 条，之后必须插入一条非口播的动态证明镜头。
+- 对转化型内容，优先安排“钩子 -> 产品/服务展示 -> 细节或过程 -> 真实证明 -> 方案/权益 -> CTA”的节奏；镜头之间应在景别、主体或动作上有明显变化，避免重复站立口播。
 - 开场前 2 秒必须有强视觉钩子，例如强动作、强对比、表情反应、产品细节、场景奇观或后期大字信息。
 - 结尾必须有收束镜头或行动引导镜头，主体居中，留出字幕安全区。
 - 默认适配短视频竖屏构图，主体不要贴边，预留平台 UI 和字幕安全区。
 - 不要要求 AI 在画面里自然生成中文招牌、价格牌、二维码、电话、复杂文字或精确可读文字。
+- 价格、折扣、包邮、赔付、资质、功效、销量和售后等商业信息只能复述故事、用户输入或制作要求中已经明确给出的内容；不得擅自编造或强化承诺。所有此类信息均放入 `caption` 和 `post_production_notes`，由后期叠加。
 - 首帧/首尾帧图生视频镜头应避免大幅形变、突然换景、夸张变焦和复杂多人同步动作。
 - 如果需要大动作、转场、换装、换景、多人互动，拆成多个短镜头。
 - 面向 Seedream 组图生成时，首帧和尾帧必须像同一个镜头的两张连续参考图；不要让尾帧变成重新构图、重新选角或另一个场景。
@@ -107,8 +113,8 @@
 2. 根据品类策略填写 shot_function，不要所有镜头都写成同一种功能
 3. 按剧情合理拆分分镜数量，镜头编号从1开始连续递增
 4. 每个分镜只写一个主要动作或一个核心信息点
-5. 输出 ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt；首尾帧字段必须写成同一镜头下的两个静态状态
+5. 输出 ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt；首尾帧字段必须写成同一镜头下的两个静态状态，并将机位运动与主体动作分别填入 camera_movement、visual_action
 6. seedance_prompt 必须可直接用于图生视频，强调主体、场景、单一动作、首尾状态、构图、光线、运镜和纯净画面约束
-7. 中文价格、卖点、口号、互动引导写入 caption 字段，并在 requirements 里注明“文字后期叠加”
-8. 每个分镜必须包含 title、scene、description、duration、shot_type、camera_movement、visual_action、ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt、dialogue_or_voiceover、sfx、caption、editing_note、requirements 字段
+7. 中文价格、卖点、口号、互动引导写入 caption 字段；具体的价格贴纸、按钮引导、角标等写入 post_production_notes，并在 requirements 里注明“文字后期叠加”
+8. 每个分镜必须包含 title、scene、description、duration、shot_type、camera_movement、visual_action、ai_visual_prompt、first_frame_intent、last_frame_intent、motion_between_frames、seedance_prompt、dialogue_or_voiceover、sfx、caption、post_production_notes、editing_note、requirements 字段
 9. 返回 JSON 数组，不要包含任何其他文字。

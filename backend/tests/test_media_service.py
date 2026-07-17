@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -15,6 +16,33 @@ from services.media import MediaService, _extract_image_b64, _extract_image_url 
 
 
 class MediaServiceTests(unittest.TestCase):
+    def test_mock_media_keeps_artifacts_in_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            service = MediaService()
+            service.settings = service.settings.model_copy(update={"provider": "mock", "output_dir": output_dir})
+            service.output_dir = output_dir
+
+            image = service.generate_reference_image_artifact(
+                scene_index=1,
+                prompt="test prompt",
+                image_type="first_frame",
+            )
+            video = service.generate_video(
+                scene_index=1,
+                description="test prompt",
+                duration=3,
+                reference_urls=[image.url],
+            )
+            final_video_url = service.integrate_video(video_segments=[video], storyboard=[])
+            asset_library = service.save_asset_library(payload={"items": []})
+
+            self.assertTrue(image.url.startswith("mock://reference_images/"))
+            self.assertTrue(video["video_url"].startswith("mock://video_segments/"))
+            self.assertTrue(final_video_url.startswith("mock://final_videos/"))
+            self.assertTrue(asset_library["url"].startswith("mock://asset_library/"))
+            self.assertEqual(list(output_dir.iterdir()), [])
+
     def test_first_last_frame_content_filters_local_mock_artifacts(self) -> None:
         service = MediaService()
         service.video_settings = service.video_settings.model_copy(update={"generation_mode": "first_last_frame"})

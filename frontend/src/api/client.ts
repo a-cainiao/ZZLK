@@ -103,6 +103,7 @@ export type StoryboardScene = {
   dialogue_or_voiceover?: string
   sfx?: string
   caption?: string
+  post_production_notes?: string
   editing_note?: string
   requirements?: string[]
 }

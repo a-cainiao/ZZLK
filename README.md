@@ -59,7 +59,7 @@ curl -X POST http://127.0.0.1:5000/run -H "Content-Type: application/json" -d "{
 带制作方案和素材库：
 
 ```powershell
-curl -X POST http://127.0.0.1:5000/run -H "Content-Type: application/json" -d "{\"user_request\":\"做一条女装口播种草短视频\",\"asset_library_path\":\"assets/my_library\",\"production_plan\":{\"target_platform\":\"douyin\",\"video_ratio\":\"9:16\",\"resolution\":\"1080p\",\"requirements\":[\"竖屏构图\",\"主体居中\",\"字幕安全区\"]},\"common_video_requirements\":[\"无水印\",\"避免错误文字\",\"人物手指正常\"]}"
+curl -X POST http://127.0.0.1:5000/run -H "Content-Type: application/json" -d "{\"user_request\":\"做一条女装口播种草短视频\",\"asset_library_path\":\"assets/my_library\",\"production_plan\":{\"target_platform\":\"douyin\",\"video_ratio\":\"9:16\",\"resolution\":\"480p\",\"requirements\":[\"竖屏构图\",\"主体居中\",\"字幕安全区\"]},\"common_video_requirements\":[\"无水印\",\"避免错误文字\",\"人物手指正常\"]}"
 ```
 
 注册或预览素材库：
@@ -92,7 +92,7 @@ curl -X POST http://127.0.0.1:5000/run_stage -H "Content-Type: application/json"
 独立运行分镜节点时，可直接传入完整故事/视频内容和制作参数：
 
 ```powershell
-curl -X POST http://127.0.0.1:5000/run_stage -H "Content-Type: application/json" -d "{\"stage\":\"storyboard\",\"stage_input\":{\"story\":\"用户确认后的完整故事/视频内容\",\"production_plan\":{\"target_platform\":\"douyin\",\"video_ratio\":\"9:16\",\"resolution\":\"1080p\",\"requirements\":[\"竖屏构图\",\"节奏快\"]},\"common_video_requirements\":[\"无水印\"]}}"
+curl -X POST http://127.0.0.1:5000/run_stage -H "Content-Type: application/json" -d "{\"stage\":\"storyboard\",\"stage_input\":{\"story\":\"用户确认后的完整故事/视频内容\",\"production_plan\":{\"target_platform\":\"douyin\",\"video_ratio\":\"9:16\",\"resolution\":\"480p\",\"requirements\":[\"竖屏构图\",\"节奏快\"]},\"common_video_requirements\":[\"无水印\"]}}"
 ```
 
 `model_configs` 可以按节点覆盖 LLM 配置；参考图节点额外支持 `image_model`，视频片段节点额外支持 `video_model`。
@@ -120,7 +120,7 @@ VOLCENGINE_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
 VIDEO_MODEL=doubao-seedance-2-0-260128
 VIDEO_GENERATION_MODE=first_last_frame
 VIDEO_RATIO=adaptive
-VIDEO_RESOLUTION=720p
+VIDEO_RESOLUTION=480p
 VIDEO_DURATION=5
 VIDEO_RETURN_LAST_FRAME=true
 VIDEO_POLL_INTERVAL=10
@@ -182,3 +182,13 @@ BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhos
 - `backend/prompts/`: Markdown 提示词，支持 Jinja 占位符
 - `frontend/`: React/Vite 前端控制台
 - `frontend/legacy/`: 旧静态 HTML 预览页
+
+
+## 豆包价格
+-----图片每张0.3元
+------视频------- 
+480P      0.5/S
+720P      1.0/s
+1080P     2.5/s   
+4k        5/s
+ ### 预计每份视频最低价格 35-40元 

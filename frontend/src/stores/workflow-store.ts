@@ -37,7 +37,7 @@ export const useWorkflowStore = create<WorkflowStore>((set) => ({
     objective: "",
     duration_seconds: "",
     video_ratio: "9:16",
-    resolution: "1080p",
+    resolution: "480p",
     requirementsText: "竖屏构图\n主体居中\n字幕安全区",
     negativePromptsText: "无水印\n避免错误文字\n人物手指正常",
   },

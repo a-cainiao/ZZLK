@@ -14,6 +14,7 @@ from services.llm_providers.volcengine_provider import VolcEngineArkLLMProvider
 from services.json_utils import parse_json_strict
 from services.llm_types import LLMRawResult, LLMStructuredParseError
 from settings import LLMSettings, _llm_api_key, _llm_base_url, get_settings
+from workflow_labels import purpose_label
 
 
 def render_prompt(template: str, values: dict[str, Any]) -> str:
@@ -27,10 +28,11 @@ class LLMService:
 
     def invoke_raw(self, *, system_prompt: str, user_prompt: str, purpose: str) -> LLMRawResult:
         logger.info(
-            "LLM 调用开始 provider={} model={} purpose={} system_len={} user_len={}",
+            "LLM 调用开始 provider={} model={} purpose={} purpose_name={} system_len={} user_len={}",
             self.settings.provider,
             self.settings.model,
             purpose,
+            purpose_label(purpose),
             len(system_prompt),
             len(user_prompt),
         )
@@ -44,10 +46,11 @@ class LLMService:
             purpose=purpose,
         )
         logger.info(
-            "LLM 响应完成 provider={} model={} purpose={} response_len={} client={} finish_reason={}",
+            "LLM 响应完成 provider={} model={} purpose={} purpose_name={} response_len={} client={} finish_reason={}",
             self.settings.provider,
             self.settings.model,
             purpose,
+            purpose_label(purpose),
             len(result.text),
             result.metadata.get("client", ""),
             result.finish_reason or "",
@@ -63,10 +66,11 @@ class LLMService:
             return parse_json_strict(raw.text)
         except ValueError as exc:
             logger.warning(
-                "LLM JSON 解析失败 provider={} model={} purpose={} response_len={}",
+                "LLM JSON 解析失败 provider={} model={} purpose={} purpose_name={} response_len={}",
                 self.settings.provider,
                 self.settings.model,
                 purpose,
+                purpose_label(purpose),
                 len(raw.text),
             )
             raise LLMStructuredParseError(
@@ -84,10 +88,11 @@ class LLMService:
             return TypeAdapter(schema).validate_python(data)
         except ValidationError as exc:
             logger.warning(
-                "LLM 结构化校验失败 provider={} model={} purpose={} schema={} errors={}",
+                "LLM 结构化校验失败 provider={} model={} purpose={} purpose_name={} schema={} errors={}",
                 self.settings.provider,
                 self.settings.model,
                 purpose,
+                purpose_label(purpose),
                 schema_name,
                 exc.errors(),
             )

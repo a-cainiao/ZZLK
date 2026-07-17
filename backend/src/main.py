@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from graphs.graph import init_workflow_node, main_graph
 from graphs.stages import WORKFLOW_STAGE_ORDER, STAGE_NODE_MAP, StageExecutionError, run_stage_node
+from workflow_labels import stage_label
 from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanFeedback, StageModelConfig, StageName
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
@@ -87,7 +88,7 @@ class GraphService:
                 )
             return result
         except StageExecutionError as exc:
-            logger.warning("工作流阶段失败 run_id={} stage={}", run_id, exc.execution.stage)
+            logger.warning("工作流阶段失败 run_id={} stage={} stage_name={}", run_id, exc.execution.stage, stage_label(exc.execution.stage))
             return _failure_result(run_id=run_id, stage_error=exc)
         finally:
             self.running_tasks.pop(run_id, None)
@@ -105,7 +106,8 @@ class GraphService:
                 stream_mode="updates",
             ):
                 if isinstance(event, dict):
-                    logger.info("流式事件 nodes={}", ",".join(event.keys()))
+                    nodes = ",".join(f"{node}({stage_label(node)})" for node in event)
+                    logger.info("流式事件 nodes={}", nodes)
                 yield f"event: message\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
             logger.info("流式工作流完成 duration_ms={}", round((perf_counter() - started_at) * 1000, 2))
         finally:
@@ -116,7 +118,7 @@ class GraphService:
         token = set_run_id(run_id)
         started_at = perf_counter()
         stage = request.stage
-        logger.info("流式单节点运行开始 stage={}", stage)
+        logger.info("流式单节点运行开始 stage={} stage_name={}", stage, stage_label(stage))
         yield _sse("stage_start", {"run_id": run_id, "stage": stage})
         try:
             state = _build_state(
@@ -148,13 +150,14 @@ class GraphService:
             result = to_plain_data(state.model_dump())
             result["run_id"] = run_id
             logger.info(
-                "流式单节点运行完成 stage={} duration_ms={}",
+                "流式单节点运行完成 stage={} stage_name={} duration_ms={}",
                 stage,
+                stage_label(stage),
                 round((perf_counter() - started_at) * 1000, 2),
             )
             yield _sse("stage_complete", {"run_id": run_id, "stage": stage, "result": result})
         except Exception as exc:
-            logger.exception("流式单节点运行失败 run_id={} stage={}", run_id, stage)
+            logger.exception("流式单节点运行失败 run_id={} stage={} stage_name={}", run_id, stage, stage_label(stage))
             yield _sse("error", {"run_id": run_id, "stage": stage, "error": str(exc)})
         finally:
             reset_run_id(token)
@@ -164,7 +167,7 @@ class GraphService:
         token = set_run_id(run_id)
         started_at = perf_counter()
         stage = request.stage
-        logger.info("阶段重跑开始 stage={}", stage)
+        logger.info("阶段重跑开始 stage={} stage_name={}", stage, stage_label(stage))
         try:
             state = _build_state(
                 request.state,
@@ -210,7 +213,7 @@ class GraphService:
         token = set_run_id(run_id)
         started_at = perf_counter()
         stage = request.stage
-        logger.info("单节点运行开始 stage={}", stage)
+        logger.info("单节点运行开始 stage={} stage_name={}", stage, stage_label(stage))
         try:
             state = _build_state(
                 request.state,
@@ -237,8 +240,9 @@ class GraphService:
             result = to_plain_data(state.model_dump())
             result["run_id"] = run_id
             logger.info(
-                "单节点运行完成 stage={} duration_ms={} update_keys={}",
+                "单节点运行完成 stage={} stage_name={} duration_ms={} update_keys={}",
                 stage,
+                stage_label(stage),
                 round((perf_counter() - started_at) * 1000, 2),
                 ",".join(result.keys()),
             )
@@ -450,8 +454,9 @@ async def http_rerun_stage(request: Request) -> dict[str, Any]:
     try:
         payload = StageRerunRequest.model_validate(await request.json())
         logger.info(
-            "收到阶段重跑请求 stage={} feedback_items={} target_scene_indexes={}",
+            "收到阶段重跑请求 stage={} stage_name={} feedback_items={} target_scene_indexes={}",
             payload.stage,
+            stage_label(payload.stage),
             len(payload.human_feedback),
             payload.target_scene_indexes,
         )
@@ -472,8 +477,9 @@ async def http_run_stage(request: Request) -> dict[str, Any]:
     try:
         payload = StageRunRequest.model_validate(await request.json())
         logger.info(
-            "收到单节点运行请求 stage={} feedback_items={} target_scene_indexes={} model_config_stages={}",
+            "收到单节点运行请求 stage={} stage_name={} feedback_items={} target_scene_indexes={} model_config_stages={}",
             payload.stage,
+            stage_label(payload.stage),
             len(payload.human_feedback),
             payload.target_scene_indexes,
             list(payload.model_configs.keys()),
@@ -495,8 +501,9 @@ async def http_stream_run_stage(request: Request):
     try:
         payload = StageRunRequest.model_validate(await request.json())
         logger.info(
-            "收到流式单节点运行请求 stage={} feedback_items={} target_scene_indexes={} model_config_stages={}",
+            "收到流式单节点运行请求 stage={} stage_name={} feedback_items={} target_scene_indexes={} model_config_stages={}",
             payload.stage,
+            stage_label(payload.stage),
             len(payload.human_feedback),
             payload.target_scene_indexes,
             list(payload.model_configs.keys()),

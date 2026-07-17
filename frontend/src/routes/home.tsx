@@ -943,7 +943,8 @@ function formatStoryboardScene(item: NonNullable<RunWorkflowResponse["storyboard
   const title = item.title ? `｜${item.title}` : ""
   const action = item.visual_action || item.description
   const caption = item.caption ? `｜字幕：${item.caption}` : ""
-  return `${item.scene_index}. ${item.duration}s｜${item.shot_type}｜${item.camera_movement}${title}｜${action}${caption}`
+  const postProductionNote = item.post_production_notes ? `｜后期：${item.post_production_notes}` : ""
+  return `${item.scene_index}. ${item.duration}s｜${item.shot_type}｜${item.camera_movement}${title}｜${action}${caption}${postProductionNote}`
 }
 
 function JsonPanel({ title, value }: { title: string; value: unknown }) {

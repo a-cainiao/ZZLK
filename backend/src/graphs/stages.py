@@ -15,6 +15,7 @@ from graphs.nodes.story_gen_node import story_gen_node
 from graphs.nodes.storyboard_node import storyboard_node
 from graphs.nodes.video_integration_node import video_integration_node
 from graphs.state import GlobalState, StageExecution, StageName
+from workflow_labels import stage_label
 
 
 StageNode = Callable[[GlobalState], dict[str, Any]]
@@ -71,13 +72,15 @@ STAGE_NODE_MAP: dict[StageName, StageNode] = {
 
 def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dict[str, Any]:
     started_at = perf_counter()
-    logger.info("阶段开始 stage={}", stage)
+    label = stage_label(stage)
+    logger.info("阶段开始 stage={} stage_name={}", stage, label)
     try:
         update = node(state)
         duration_ms = round((perf_counter() - started_at) * 1000, 2)
         logger.info(
-            "阶段完成 stage={} duration_ms={} update_keys={}",
+            "阶段完成 stage={} stage_name={} duration_ms={} update_keys={}",
             stage,
+            label,
             duration_ms,
             ",".join(update.keys()),
         )
@@ -88,7 +91,7 @@ def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dic
                 stage: StageExecution(
                     stage=stage,
                     status="success",
-                    message=f"{stage} completed",
+                    message=f"{label}已完成",
                     retry_count=state.retry_count,
                     metadata={"duration_ms": duration_ms},
                 ),
@@ -96,7 +99,7 @@ def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dic
         }
     except Exception as exc:
         duration_ms = round((perf_counter() - started_at) * 1000, 2)
-        logger.exception("阶段失败 stage={} duration_ms={}", stage, duration_ms)
+        logger.exception("阶段失败 stage={} stage_name={} duration_ms={}", stage, label, duration_ms)
         execution = StageExecution(
             stage=stage,
             status="failed",

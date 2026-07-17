@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = BACKEND_ROOT / "src"
 sys.path.insert(0, str(SRC_DIR))
+
+# This script must never consume a real LLM or media-generation quota, even
+# when the developer's local .env contains production provider settings.
+os.environ["LLM_PROVIDER"] = "mock"
+os.environ["MEDIA_PROVIDER"] = "mock"
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")

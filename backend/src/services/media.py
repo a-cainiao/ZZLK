@@ -46,7 +46,8 @@ class MediaService:
         if override_data.get("image_model"):
             self.image_settings = self.image_settings.model_copy(update={"model": override_data["image_model"]})
         self.output_dir = self.settings.output_dir
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        if self.settings.provider != "mock":
+            self.output_dir.mkdir(parents=True, exist_ok=True)
         self._ark_client: Any | None = None
         self._fallback_run_scope = datetime.now(timezone.utc).strftime("manual_%Y%m%dT%H%M%S_%f")
 
@@ -64,6 +65,11 @@ class MediaService:
         if not run_id or run_id == "-":
             return self._fallback_run_scope
         return "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in run_id)
+
+    @staticmethod
+    def _mock_artifact_url(category: str, prefix: str) -> str:
+        """Return an in-memory mock artifact identifier without touching disk."""
+        return f"mock://{category}/{prefix}/{uuid4().hex}"
 
     def _category_directory(self, category: str, *, run_scoped: bool = False) -> Path:
         directory = self.output_dir / category
@@ -109,22 +115,9 @@ class MediaService:
             )
             return artifacts[0]
 
-        artifact_url = self._write_json(
-            "reference_images",
-            f"scene_{scene_index}_{image_type}",
-            {
-                "kind": "mock_reference_image",
-                "scene_index": scene_index,
-                "image_type": image_type,
-                "prompt": prompt,
-                "reference_urls": reference_urls or [],
-                "image_model": self.image_settings.model,
-                "image_size": self.image_settings.size,
-                "watermark": self.image_settings.watermark,
-            },
-            run_scoped=True,
+        return ReferenceImageArtifact(
+            url=self._mock_artifact_url("reference_images", f"scene_{scene_index}_{image_type}"),
         )
-        return ReferenceImageArtifact(url=artifact_url, metadata_url=artifact_url)
 
     def generate_reference_image_pair(
         self,
@@ -369,38 +362,10 @@ class MediaService:
                 requirements=requirements,
                 metadata=metadata,
             )
-        video_url = self._write_json(
-            "video_segments",
-            f"scene_{scene_index}_video",
-            {
-                "kind": "mock_video_segment",
-                "scene_index": scene_index,
-                "description": description,
-                "duration": duration,
-                "reference_urls": reference_urls,
-                "first_frame_url": first_frame_url,
-                "requirements": requirements or [],
-                "metadata": metadata or {},
-                "video_model": self.video_settings.model,
-                "generation_mode": self.video_settings.generation_mode,
-                "resolution": self.video_settings.resolution,
-                "ratio": self.video_settings.ratio,
-                "watermark": self.video_settings.watermark,
-                "generate_audio": self.video_settings.generate_audio,
-                "camera_fixed": self.video_settings.camera_fixed,
-                "max_wait_time": self.video_settings.max_wait_time,
-            },
-        )
-        last_frame_url = self._write_json(
-            "video_frames",
-            f"scene_{scene_index}_last_frame",
-            {
-                "kind": "mock_last_frame",
-                "scene_index": scene_index,
-                "source_video_url": video_url,
-            },
-        )
-        return {"video_url": video_url, "last_frame_url": last_frame_url}
+        return {
+            "video_url": self._mock_artifact_url("video_segments", f"scene_{scene_index}_video"),
+            "last_frame_url": self._mock_artifact_url("video_frames", f"scene_{scene_index}_last_frame"),
+        }
 
     def _generate_video_with_volcengine(
         self,
@@ -593,6 +558,8 @@ class MediaService:
             time.sleep(interval)
 
     def integrate_video(self, *, video_segments: list[dict[str, Any]], storyboard: list[dict[str, Any]]) -> str:
+        if self.settings.provider == "mock":
+            return self._mock_artifact_url("final_videos", "final_video")
         return self._write_json(
             "final_videos",
             "final_video",
@@ -604,6 +571,8 @@ class MediaService:
         )
 
     def save_asset_library(self, *, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.settings.provider == "mock":
+            return {"url": self._mock_artifact_url("asset_library", "asset_library"), "items": payload}
         url = self._write_json("asset_library", "asset_library", payload)
         return {"url": url, "items": payload}
 

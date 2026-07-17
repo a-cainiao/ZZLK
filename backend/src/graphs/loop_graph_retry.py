@@ -61,7 +61,7 @@ def _compose_seedance_video_prompt(
     scene_feedback: str,
 ) -> str:
     if scene.seedance_prompt:
-        lines = [scene.seedance_prompt]
+        lines = [scene.seedance_prompt, f"输出分辨率：{production_plan.resolution}。"]
         if requirements:
             lines.append(f"生成要求：{'；'.join(requirements)}")
         if scene_feedback:
@@ -80,6 +80,7 @@ def _compose_seedance_video_prompt(
         f"尾帧状态：{scene.last_frame_intent or scene.visual_action or base_visual}",
         f"中间运动：{scene.motion_between_frames or scene.visual_action or '自然、稳定、连续的轻微运动'}",
         f"景别与构图：{scene.shot_type}，{production_plan.video_ratio or '9:16'}构图，主体居中，头部和关键物体不要贴边。",
+        f"输出分辨率：{production_plan.resolution}。",
         f"运镜：{scene.camera_movement or '自然稳定'}。",
     ]
     if production_plan.style:

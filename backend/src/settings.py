@@ -64,7 +64,7 @@ class LoggingSettings(BaseModel):
 class VideoGenerationSettings(BaseModel):
     model: str = "doubao-seedance-1-5-pro-251215"
     generation_mode: Literal["first_last_frame", "first_frame_only", "reference_image", "text_only"] = "first_last_frame"
-    resolution: str = "720p"
+    resolution: str = "480p"
     ratio: str = "16:9"
     duration: int = 5
     watermark: bool = False
@@ -250,7 +250,7 @@ def get_settings() -> AppSettings:
     video = VideoGenerationSettings(
         model=_env_str("VIDEO_MODEL", "doubao-seedance-1-5-pro-251215"),
         generation_mode=_env_str("VIDEO_GENERATION_MODE", "first_last_frame"),
-        resolution=_env_str("VIDEO_RESOLUTION", "720p"),
+        resolution=_env_str("VIDEO_RESOLUTION", "480p"),
         ratio=_env_str("VIDEO_RATIO", "16:9"),
         duration=_env_int("VIDEO_DURATION", 5),
         watermark=_env_bool("VIDEO_WATERMARK", False),

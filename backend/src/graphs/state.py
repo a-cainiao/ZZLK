@@ -27,7 +27,7 @@ class ProductionPlan(BaseModel):
     objective: str = ""
     duration_seconds: int | None = Field(default=None, ge=1)
     video_ratio: str = "9:16"
-    resolution: str = "1080p"
+    resolution: str = "480p"
     language: str = "zh-CN"
     requirements: list[str] = Field(default_factory=list)
     negative_prompts: list[str] = Field(default_factory=list)
@@ -111,6 +111,7 @@ class StoryboardScene(BaseModel):
     dialogue_or_voiceover: str = ""
     sfx: str = ""
     caption: str = ""
+    post_production_notes: str = ""
     editing_note: str = ""
     requirements: list[str] = Field(default_factory=list)
 
