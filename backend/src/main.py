@@ -6,13 +6,15 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
 from loguru import logger
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -24,6 +26,7 @@ from graphs.state import AssetItem, GlobalState, GraphInput, GraphOutput, HumanF
 from services.json_utils import to_plain_data
 from services.assets import get_asset_library_service
 from services.logging_utils import configure_logging, reset_run_id, set_run_id
+from services.object_storage import get_object_storage_service
 from services.storage import check_mysql, check_redis, persist_asset_items, persist_workflow_snapshot
 from settings import get_settings
 
@@ -422,6 +425,18 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+def _require_oss_storage():
+    object_storage = get_object_storage_service()
+    if not object_storage.oss_enabled:
+        raise HTTPException(status_code=503, detail="OBJECT_STORAGE_PROVIDER=oss is required")
+    return object_storage
+
+
+def _safe_upload_filename(filename: str | None) -> str:
+    name = (filename or "upload.bin").replace("\\", "/").rsplit("/", maxsplit=1)[-1]
+    return name or "upload.bin"
+
+
 def _extract_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if "user_request" in payload:
         return payload
@@ -616,6 +631,68 @@ async def http_register_assets(payload: AssetRegisterRequest) -> dict[str, Any]:
     )
     persist_asset_items(assets)
     return {"assets": [item.model_dump() for item in assets], "count": len(assets)}
+
+
+@app.post("/storage/objects")
+async def upload_storage_object(
+    file: UploadFile = File(..., description="要上传到 OSS 的文件"),
+    key: str | None = Form(default=None, description="相对 OBJECT_STORAGE_PREFIX 的对象键；留空则自动生成"),
+) -> dict[str, Any]:
+    """Upload a multipart file to the configured OSS bucket."""
+    object_storage = _require_oss_storage()
+    filename = _safe_upload_filename(file.filename)
+    relative_key = key or f"uploads/{uuid4().hex}_{filename}"
+    temp_path: Path | None = None
+    total_size = 0
+    try:
+        descriptor, path = tempfile.mkstemp(prefix="video-agent-upload-")
+        temp_path = Path(path)
+        with os.fdopen(descriptor, "wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                output.write(chunk)
+                total_size += len(chunk)
+        url = object_storage.upload_file(temp_path, key=relative_key)
+        object_key = object_storage.qualified_key(relative_key)
+        logger.info("HTTP OSS 文件上传完成 key={} filename={} size={}", object_key, filename, total_size)
+        return {
+            "bucket": object_storage.settings.bucket,
+            "key": object_key,
+            "url": url,
+            "filename": filename,
+            "content_type": file.content_type,
+            "size": total_size,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("HTTP OSS 文件上传失败 filename={}", filename)
+        raise HTTPException(status_code=502, detail=f"OSS upload failed: {exc}") from exc
+    finally:
+        await file.close()
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+@app.get("/storage/objects")
+async def list_storage_objects(
+    prefix: str = Query(default="", description="相对 OBJECT_STORAGE_PREFIX 的筛选前缀"),
+    continuation_token: str | None = Query(default=None, description="上一页返回的续传令牌"),
+    max_keys: int = Query(default=100, ge=1, le=1000, description="每页对象数，最大 1000"),
+) -> dict[str, Any]:
+    """List a page of OSS objects using a continuation token."""
+    try:
+        return _require_oss_storage().list_objects(
+            prefix=prefix,
+            continuation_token=continuation_token,
+            max_keys=max_keys,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("HTTP OSS 对象查询失败 prefix={}", prefix)
+        raise HTTPException(status_code=502, detail=f"OSS list failed: {exc}") from exc
 
 
 @app.get("/health")

@@ -136,6 +136,36 @@ VIDEO_MAX_WAIT_TIME=900
 
 图生视频建议让输入图比例贴近输出比例；使用 Seedance 2.0 时可优先设置 `VIDEO_RATIO=adaptive`，降低首尾帧和输出尺寸不一致导致的画面跳变风险。项目内沉淀的调用技巧见 `skills/seedance-i2v-workflow/SKILL.md`。
 
+## 接入阿里云 OSS
+
+项目使用 OSS Python SDK V2 上传真实媒体工件。`MEDIA_PROVIDER=mock` 时不会触发任何 OSS 调用；使用真实媒体服务时，下载的参考图、元数据、视频片段和素材库清单会在生成后上传。
+
+在 `.env` 中配置 RAM 用户（建议最小权限，只授予目标 Bucket 的读写权限）：
+
+```env
+OBJECT_STORAGE_PROVIDER=oss
+OBJECT_STORAGE_BUCKET=your-bucket
+OBJECT_STORAGE_REGION=cn-hangzhou
+OBJECT_STORAGE_ENDPOINT=https://oss-cn-hangzhou.aliyuncs.com
+OBJECT_STORAGE_ACCESS_KEY_ID=
+OBJECT_STORAGE_ACCESS_KEY_SECRET=
+OBJECT_STORAGE_PREFIX=video-agent
+# 公共 Bucket、绑定的自定义域名或 CDN 域名；留空时返回 Bucket 的默认访问地址。
+OBJECT_STORAGE_PUBLIC_BASE_URL=https://your-bucket.oss-cn-hangzhou.aliyuncs.com
+```
+
+Endpoint 不是必填项，SDK V2 会依据 `OBJECT_STORAGE_REGION` 自动构造默认公网 Endpoint。若使用已绑定的自定义域名作为 Endpoint，另设 `OBJECT_STORAGE_USE_CNAME=true`。生产环境不应提交 AccessKey；建议通过部署环境变量或 RAM 临时凭证注入。
+
+HTTP 接口：
+
+```powershell
+# 上传 multipart 文件；key 相对 OBJECT_STORAGE_PREFIX，可不传以自动生成。
+curl.exe -X POST http://127.0.0.1:5000/storage/objects -F "file=@C:\Users\Administrator\Desktop\待办清单.txt" -F "key=manual-tests/todo-list.txt"
+
+# 按前缀分页查询；使用响应中的 next_continuation_token 获取下一页。
+curl.exe "http://127.0.0.1:5000/storage/objects?prefix=manual-tests/&max_keys=100"
+```
+
 旧 JSON 中的非敏感配置已迁移到 `.env.example`，包括：
 
 - `LLM_MODEL`、`OPENAI_BASE_URL`、`LLM_TEMPERATURE`、`LLM_MAX_TOKENS`
@@ -191,4 +221,4 @@ BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhos
 720P      1.0/s
 1080P     2.5/s   
 4k        5/s
- ### 预计每份视频最低价格 35-40元 
+ ### 预计每份视频最低价格 35-40元

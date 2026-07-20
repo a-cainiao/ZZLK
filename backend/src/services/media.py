@@ -18,6 +18,7 @@ from uuid import uuid4
 from loguru import logger
 from pydantic import BaseModel
 from services.logging_utils import current_run_id
+from services.object_storage import get_object_storage_service
 from settings import get_settings
 
 
@@ -49,9 +50,22 @@ class MediaService:
         if self.settings.provider != "mock":
             self.output_dir.mkdir(parents=True, exist_ok=True)
         self._ark_client: Any | None = None
+        self._object_storage = None
         self._fallback_run_scope = datetime.now(timezone.utc).strftime("manual_%Y%m%dT%H%M%S_%f")
 
+    def _object_storage_service(self):
+        if self._object_storage is None:
+            self._object_storage = get_object_storage_service()
+        return self._object_storage
+
     def _artifact_url(self, path: Path) -> str:
+        object_storage = self._object_storage_service()
+        if object_storage.oss_enabled:
+            try:
+                relative_path = path.resolve().relative_to(self.output_dir.resolve()).as_posix()
+            except ValueError:
+                relative_path = path.name
+            return object_storage.upload_file(path, key=f"media/{relative_path}")
         if self.settings.public_base_url:
             try:
                 relative_path = path.resolve().relative_to(self.output_dir.resolve()).as_posix()
@@ -230,6 +244,7 @@ class MediaService:
                 )
                 if saved_path:
                     local_path = str(saved_path)
+                    output_url = self._artifact_url(saved_path)
             elif image_b64:
                 saved_path = self._write_base64_image_file(
                     category="reference_images",
@@ -408,6 +423,17 @@ class MediaService:
             raise RuntimeError(f"Volcengine video task succeeded without video_url: {result}")
 
         last_frame_url = _deep_get(result, "content.last_frame_url") or _deep_get(result, "data.content.last_frame_url")
+        video_url = self._archive_remote_media(
+            video_url,
+            category="video_segments",
+            prefix=f"scene_{scene_index}_video",
+        )
+        if last_frame_url:
+            last_frame_url = self._archive_remote_media(
+                str(last_frame_url),
+                category="video_frames",
+                prefix=f"scene_{scene_index}_last_frame",
+            )
         return {
             "video_url": video_url,
             "last_frame_url": last_frame_url,
@@ -422,6 +448,26 @@ class MediaService:
                 "metadata": metadata or {},
             },
         }
+
+    def _archive_remote_media(self, url: str, *, category: str, prefix: str) -> str:
+        """Copy generated remote media into OSS when it is the selected store."""
+        if not self._object_storage_service().oss_enabled:
+            return url
+
+        import requests
+
+        try:
+            response = requests.get(url, timeout=120)
+            response.raise_for_status()
+            suffix = Path(urlparse(url).path).suffix.lower() or ".bin"
+            directory = self._category_directory(category, run_scoped=True)
+            path = directory / f"{prefix}_{uuid4().hex[:10]}{suffix}"
+            path.write_bytes(response.content)
+            logger.info("生成媒体已归档到本地，准备上传 OSS path={}", path)
+            return self._artifact_url(path)
+        except Exception as exc:
+            logger.warning("生成媒体归档到 OSS 失败，保留供应商 URL url={} error={}", url, exc)
+            return url
 
     def _build_seedance_content(
         self,

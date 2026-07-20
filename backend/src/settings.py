@@ -42,9 +42,13 @@ class StorageSettings(BaseModel):
 class ObjectStorageSettings(BaseModel):
     provider: Literal["local", "oss", "s3"] = "local"
     bucket: str = ""
+    region: str = ""
     endpoint: str = ""
     access_key_id: str | None = None
     access_key_secret: str | None = None
+    prefix: str = "video-agent"
+    public_base_url: str | None = None
+    use_cname: bool = False
     local_dir: Path = Field(default=PROJECT_ROOT / "runtime" / "objects")
 
 
@@ -228,9 +232,13 @@ def get_settings() -> AppSettings:
     object_storage = ObjectStorageSettings(
         provider=_env_str("OBJECT_STORAGE_PROVIDER", "local"),
         bucket=_env_str("OBJECT_STORAGE_BUCKET", "") or "",
+        region=_env_str("OBJECT_STORAGE_REGION", "") or "",
         endpoint=_env_str("OBJECT_STORAGE_ENDPOINT", "") or "",
         access_key_id=_env_str("OBJECT_STORAGE_ACCESS_KEY_ID"),
         access_key_secret=_env_str("OBJECT_STORAGE_ACCESS_KEY_SECRET"),
+        prefix=_env_str("OBJECT_STORAGE_PREFIX", "video-agent") or "",
+        public_base_url=_env_str("OBJECT_STORAGE_PUBLIC_BASE_URL"),
+        use_cname=_env_bool("OBJECT_STORAGE_USE_CNAME", False),
         local_dir=_env_path("OBJECT_STORAGE_LOCAL_DIR", PROJECT_ROOT / "runtime" / "objects"),
     )
 

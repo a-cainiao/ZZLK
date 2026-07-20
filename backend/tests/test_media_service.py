@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 
@@ -106,6 +106,25 @@ class MediaServiceTests(unittest.TestCase):
 
         self.assertEqual(image_url, "https://example.com/generated.png")
         self.assertEqual(write_json.call_args.args[2]["kind"], "volcengine_reference_image")
+
+    def test_artifact_url_uploads_real_media_to_oss(self) -> None:
+        service = MediaService()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            source = output_dir / "reference_images" / "scene_1.png"
+            source.parent.mkdir()
+            source.write_bytes(b"image")
+            service.output_dir = output_dir
+            object_storage = Mock(oss_enabled=True, upload_file=Mock(return_value="https://cdn.example.com/scene_1.png"))
+
+            with patch("services.media.get_object_storage_service", return_value=object_storage):
+                url = service._artifact_url(source)
+
+        self.assertEqual(url, "https://cdn.example.com/scene_1.png")
+        object_storage.upload_file.assert_called_once_with(
+            source,
+            key="media/reference_images/scene_1.png",
+        )
 
     def test_seedream_payload_supports_reference_images_and_sequence(self) -> None:
         service = MediaService()
