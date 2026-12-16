@@ -14,6 +14,11 @@ STAGE_LABELS: dict[str, str] = {
 }
 
 PURPOSE_LABELS: dict[str, str] = {
+    "director": "导演规划",
+    "studio_brief": "创意策划",
+    "project_design": "项目参数规划",
+    "studio_review": "分镜复核",
+    "studio_revise": "局部修订分镜",
     "outline": "大纲生成",
     "story": "完整故事生成",
     "elements": "关键元素提取",

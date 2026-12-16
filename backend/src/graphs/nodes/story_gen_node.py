@@ -10,7 +10,7 @@ from graphs.state import GlobalState
 from services.llm import get_llm_service, render_prompt
 
 
-def story_gen_node(state: GlobalState) -> dict:
+def write_story(state: GlobalState) -> str:
     prompt = load_prompt("story_gen")
     outline = (state.outline or state.user_request).strip()
     plan = state.production_plan
@@ -35,6 +35,11 @@ def story_gen_node(state: GlobalState) -> dict:
     story = result.text.strip()
     _ensure_complete_text(story, finish_reason=result.finish_reason, stage_name="story_gen", artifact_name="完整故事/视频内容")
 
+    return story
+
+
+def story_gen_node(state: GlobalState) -> dict:
+    story = write_story(state)
     # Keep element extraction inside this node so the visible workflow remains
     # outline -> story -> storyboard, while downstream image generation still
     # receives role/scene/object anchors.

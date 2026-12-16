@@ -1,0 +1,97 @@
+.frame-plan {
+  font-size: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--vs-line);
+  background: #f8f9fe;
+  padding: 10px 12px;
+}
+.frame-plan summary {
+  color: #3b3c76;
+  font-weight: 600;
+  cursor: pointer;
+}
+.frame-plan summary svg {
+  display: inline-block;
+  margin: 0 6px 0 3px;
+  vertical-align: -3px;
+}
+.frame-plan summary span {
+  color: var(--secondary-text);
+  margin-left: 12px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.fp-settings,
+.fp-settings label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.fp-settings {
+  margin: 12px 0 6px;
+}
+.fp-settings button,
+.sb-strategy button {
+  color: #5146c7;
+  font-size: 12px;
+}
+.fp-list {
+  max-height: 200px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.fp-list > div {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid #e0e6f1;
+}
+.fp-list b {
+  font-weight: 500;
+}
+.fp-list small, .frame-plan p {
+  display: block;
+  color: var(--secondary-text);
+  font-size: 11px;
+}
+.fp-list .fp-assets, .fp-list .fp-warning {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.fp-list .fp-warning {
+  color: #9b5808;
+}
+.frame-plan p {
+  margin-top: 5px;
+}
+.frame-plan select,
+.sb-strategy select {
+  border: 1px solid #d5deeb;
+  padding: 5px 7px;
+  background: white;
+  border-radius: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.fp-references a {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: #4c45b6;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.fp-references img {
+  width: 46px;
+  height: 34px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 5px;
+  background: #edf0f6;
+}

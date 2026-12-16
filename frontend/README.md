@@ -1,6 +1,6 @@
 # Frontend
 
-React + TypeScript + Vite 前端控制台。
+React + TypeScript + Vite 导演工作台。首页使用同一份项目数据展示导演对话、制作流程、素材库和素材画布。旧控制台、旧状态仓库及静态预览页已移除。
 
 ## 技术栈
 
@@ -8,7 +8,6 @@ React + TypeScript + Vite 前端控制台。
 - Tailwind CSS
 - shadcn/ui 风格源码组件
 - TanStack Query
-- Zustand
 - React Router
 
 ## 本地运行
@@ -52,13 +51,13 @@ src/components/ui
 npx --yes --cache .\.npm-npx-cache shadcn@latest info
 ```
 
-添加组件示例：
+新增组件时按需安装。例如需要表格时运行以下命令。
 
 ```powershell
-npx --yes --cache .\.npm-npx-cache shadcn@latest add dialog table tabs input textarea label separator skeleton sonner
+npx --yes --cache .\.npm-npx-cache shadcn@latest add table
 ```
 
-当前已安装/生成的基础组件包括 `badge`、`button`、`card`、`progress`、`dialog`、`table`、`tabs`、`input`、`textarea`、`label`、`separator`、`skeleton`、`sonner`。
+工作台使用的基础组件包括 `button`、`dialog` 和 `input`。
 
 ## 验证
 
@@ -67,4 +66,4 @@ npm run typecheck
 npm run build
 ```
 
-旧静态预览页已移动到 `legacy/`，例如 `legacy/preview.html`。
+工作台从 `src/features/studio/Studio.tsx` 进入。制作画布按后端依赖执行，素材画布允许自由连线。使用 `npm run test:studio` 在独立的本地模拟环境验证工作台。只调试素材库时使用 `npm run test:studio -- studio-assets.spec.ts`。

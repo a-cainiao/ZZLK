@@ -1,12 +1,12 @@
-import { Route, Routes } from "react-router-dom"
+import { Navigate, Route, Routes } from "react-router-dom"
 
-import { HomePage, TaskInputPage } from "@/routes/home"
+import Studio from "@/features/studio/Studio"
 
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/task" element={<TaskInputPage />} />
+      <Route path="/" element={<Studio />} />
+      <Route path="*" element={<Navigate replace to="/" />} />
     </Routes>
   )
 }

@@ -29,6 +29,8 @@ from services.logging_utils import configure_logging, reset_run_id, set_run_id
 from services.object_storage import get_object_storage_service
 from services.storage import check_mysql, check_redis, persist_asset_items, persist_workflow_snapshot
 from settings import get_settings
+from api.studio import router as studio_router
+from api.local_edit import router as local_edit_router
 
 
 try:
@@ -342,6 +344,8 @@ configure_logging(
     backup_count=settings.logging.backup_count,
 )
 app = FastAPI(title="Video Agent Workflow")
+app.include_router(studio_router)
+app.include_router(local_edit_router)
 
 _cors_origins = [
     item.strip()

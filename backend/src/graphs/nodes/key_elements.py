@@ -7,9 +7,10 @@ from services.assets import build_keywords
 from services.llm import get_llm_service, render_prompt
 
 
-def extract_key_elements_from_text(state: GlobalState, story: str, stage: str = "story_gen") -> list[KeyElement]:
+def extract_key_elements_from_text(state: GlobalState, story: str, stage: str = "story_gen",
+                                   *, locked_assets: list[str] | None = None) -> list[KeyElement]:
     prompt = load_prompt("key_elements")
-    user_prompt = render_prompt(prompt.user, {"story": story})
+    user_prompt = render_prompt(prompt.user, {"story": story, "locked_assets": locked_assets})
     raw_items = get_llm_service(model_config_for_stage(state, stage)).invoke_model(
         system_prompt=prompt.system,
         user_prompt=user_prompt,

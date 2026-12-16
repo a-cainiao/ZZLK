@@ -1,0 +1,89 @@
+.vs-debug {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+.vs-debug pre {
+  background: #f6f8fc;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 45vh;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #333e58;
+}
+.debug-diff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  font-size: 13px;
+}
+.debug-diff pre {
+  margin-top: 6px;
+  min-height: 100px;
+}
+.debug-diff > div:last-child pre {
+  background: #f0faf7;
+}
+.debug-options {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.debug-options button {
+  padding: 6px 9px;
+  color: #56657e;
+  border-radius: 7px;
+  background: #f6f8fc;
+  font-size: 13px;
+}
+.debug-options button[aria-pressed="true"] {
+  background: #eae8ff;
+  color: #463ccf;
+}
+.vs-impact {
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  background: #fff6e9;
+  color: #8e520f;
+}
+.vs-impact summary {
+  cursor: pointer;
+}
+.vs-impact summary svg {
+  display: inline;
+}
+.vs-impact p {
+  margin-top: 4px;
+}
+.vs-history .vs-history-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 650px) {
+  .debug-diff {
+    grid-template-columns: 1fr;
+  }
+  .vs-debug pre {
+    max-height: 29vh;
+  }
+}
+.vs-model-calls {
+  font-size: 12px;
+  color: var(--secondary-text);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.vs-model-calls summary {
+  cursor: pointer;
+  color: #725115;
+}
+.vs-model-calls small {
+  font-size: 11px;
+}

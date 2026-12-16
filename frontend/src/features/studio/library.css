@@ -1,0 +1,433 @@
+.art-library {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  color: #263453;
+  font-size: 13px;
+}
+.art-library aside,
+.art-edit {
+  max-height: 73vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px 9px 5px 2px;
+}
+.art-library aside {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-right: 1px solid var(--vs-line);
+  padding-right: 15px;
+}
+.art-library button,
+.art-lock,
+.art-refs > label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+.art-library aside button,
+.art-shots button,
+.art-kinds button {
+  border-radius: 8px;
+  padding: 8px;
+  background: #f5f7fb;
+  border: 1px solid transparent;
+}
+.art-library button[aria-pressed="true"],
+.art-library button:not(:disabled):hover:not(.vs-primary) {
+  background: #f1f0ff;
+  color: #443cd2;
+  border-color: #c7c2fa;
+}
+.art-row {
+  text-align: left;
+}
+.art-row > div {
+  min-width: 0;
+  flex: 1;
+}
+.art-row strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.art-row > span,
+.art-row > img {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #e7e8fa;
+  color: #645ace;
+}
+.art-new {
+  justify-content: center;
+  color: #554de7;
+}
+.art-actions .art-new {
+  flex: 1;
+}
+.art-library aside .art-rebind {
+  background: #efedff;
+  border-color: #ded9fc;
+}
+.art-actions, .art-checklist button > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.art-library .art-actions button {
+  gap: 4px;
+  justify-content: center;
+  padding: 8px 5px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.art-search {
+  padding: 8px 10px;
+  border: 1px solid var(--vs-line);
+  border-radius: 8px;
+  background: white;
+  width: 100%;
+  font-size: 12px;
+}
+.art-actions + .art-search {
+  margin-bottom: 6px;
+}
+.art-library aside, .art-library aside > * {
+  min-width: 0;
+  flex-shrink: 0;
+}
+.art-import {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+.art-import button {
+  border: 1px solid var(--vs-line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.art-checklist {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  margin: 5px 0;
+}
+.art-entry {
+  border-radius: 9px;
+  background: #f5f7fb;
+  border: 1px solid #e6ebf4;
+  min-width: 0;
+}
+.art-entry .art-summary {
+  display: grid;
+  width: 100%;
+  justify-content: stretch;
+  gap: 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.art-checklist button:hover {
+  background: #f1f0ff;
+}
+.art-summary b {
+  flex: 1;
+  min-width: 0;
+}
+.art-summary img {
+  object-fit: contain;
+  width: 32px;
+  height: 32px;
+  border-radius: 5px;
+  background: white;
+  flex: none;
+}
+.art-checklist em {
+  font-size: 11px;
+  font-style: normal;
+  color: #975316;
+  flex: none;
+}
+.art-checklist [data-status="ready"] em {
+  color: #14745d;
+}
+.art-checklist [data-status="conflict"] em {
+  color: #b13030;
+}
+.art-checklist small {
+  font-size: 12px;
+  color: #61708a;
+}
+.art-methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+.art-methods button, .art-library .art-methods button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 2px;
+  gap: 4px;
+  border: 1px solid #dce1ee;
+  background: white;
+  color: #354765;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.art-methods button:first-child {
+  color: #5146ce;
+  background: #efedff;
+  border-color: #ded9fc;
+}
+.art-intro {
+  display: grid;
+  gap: 5px;
+}
+.art-library .art-intro b + small {
+  margin-left: 0;
+}
+.art-feedback {
+  margin: 7px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ecf9f5;
+  color: #036c59;
+  font-size: 12px;
+}
+.art-approve {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.art-approve small {
+  flex: 1 1 180px;
+}
+.art-preview-new {
+  margin-top: 8px;
+}
+.art-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.art-edit > * {
+  flex: none;
+}
+.art-edit .vs-foot[data-save="true"] {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--vs-line);
+  background: white;
+}
+.art-edit:has(.vs-foot[data-save="true"]) {
+  scroll-padding-bottom: 52px;
+}
+.art-edit .vs-style-fields:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.art-kinds,
+.art-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.art-kinds button {
+  padding: 6px 16px;
+}
+.art-shots {
+  margin-top: 8px;
+}
+.art-shots button, .art-angles button {
+  padding: 5px 10px;
+}
+.art-library small,
+.art-library aside p {
+  font-size: 12px;
+  color: #67748b;
+}
+.art-library b + small {
+  margin-left: 10px;
+}
+.art-extracted {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.art-extracted small {
+  display: block;
+  line-height: 1.6;
+}
+.art-library .art-extracted b + small {
+  margin-left: 0;
+}
+.art-refs {
+  margin-top: 8px;
+}
+.art-refs > div,
+.art-refs > label {
+  position: relative;
+  width: 96px;
+  border-radius: 9px;
+  border: 1px solid #d7dcea;
+  overflow: hidden;
+}
+.art-refs > label {
+  flex-direction: column;
+  justify-content: center;
+  border-style: dashed;
+  color: #554de7;
+  min-height: 86px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.art-refs img {
+  height: 80px;
+  width: 100%;
+  object-fit: contain;
+  background: #f5f6ff;
+}
+.art-refs button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: white;
+  border-radius: 50%;
+  padding: 4px;
+}
+.art-refs input:not(.sr-only) {
+  text-align: center;
+  font-size: 12px;
+  width: 100%;
+  padding: 4px;
+}
+.art-remove {
+  color: #ab4125;
+}
+.artwork,
+.artwork-estimate {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  margin-top: 9px;
+  font-size: 12px;
+}
+.artwork-controls,
+.artwork-controls label,
+.artwork-inputs,
+.artwork-candidate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.artwork-controls input {
+  border: 1px solid #d7dcea;
+  padding: 7px 9px;
+  width: 155px;
+  border-radius: 7px;
+}
+.artwork-estimate {
+  background: #f5f6fd;
+  border: 1px solid #e1e4f3;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 0;
+  line-height: 1.65;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.artwork-estimate pre {
+  max-height: 165px;
+  overflow: auto;
+  width: 100%;
+  padding: 10px;
+  background: white;
+  border-radius: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.artwork-estimate p {
+  color: #924d10;
+}
+.artwork-candidate {
+  border-top: 1px solid var(--vs-line);
+  padding: 8px 0;
+}
+.artwork-candidate img,
+.artwork-inputs img {
+  width: 80px;
+  height: 70px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #f5f6fd;
+}
+.artwork-candidate > div {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 90px;
+  overflow-wrap: anywhere;
+}
+.artwork-candidate a {
+  color: #554de7;
+}
+.artwork-candidate b + small {
+  margin-left: 0;
+}
+@media (max-width: 660px) {
+  .art-library {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    max-height: calc(90dvh - 100px);
+    gap: 10px;
+  }
+  .art-library aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--vs-line);
+    max-height: min(22dvh, 155px);
+    padding: 0 5px 9px 0;
+  }
+  .art-edit {
+    padding-right: 5px;
+    min-height: 0;
+  }
+  .art-edit .art-kinds button {
+    padding: 6px 10px;
+  }
+  .art-edit .art-shots button {
+    padding: 5px 8px;
+  }
+  .art-edit .vs-style-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .art-edit b + small {
+    display: block;
+    margin-left: 0;
+  }
+  .art-refs > div, .art-refs > label {
+    width: min(96px, calc((100% - 12px) / 3));
+  }
+}

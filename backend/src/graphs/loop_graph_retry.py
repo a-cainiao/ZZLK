@@ -13,6 +13,7 @@ from graphs.nodes.common import feedback_context, load_prompt, model_dump_list
 from graphs.state import HumanFeedback, ProductionPlan, QualityReport, ReferenceImageSet, StageModelConfig, StoryboardScene, VideoSegment
 from services.llm import get_llm_service, render_prompt
 from services.media import get_media_service
+from services.media_policy import selected_scene_indexes
 from settings import get_settings
 
 
@@ -33,6 +34,7 @@ class RetryLoopState(BaseModel):
 
 class RetryLoopInput(BaseModel):
     storyboard: list[StoryboardScene]
+    video_segments: list[VideoSegment] = Field(default_factory=list)
     reference_images: list[ReferenceImageSet] = Field(default_factory=list)
     production_plan: ProductionPlan = Field(default_factory=ProductionPlan)
     common_video_requirements: list[str] = Field(default_factory=list)
@@ -46,6 +48,7 @@ class RetryLoopOutput(BaseModel):
     video_segments: list[VideoSegment]
     quality_report: QualityReport
     is_quality_passed: bool
+    retry_count: int
 
 
 def _reference_by_scene(references: list[ReferenceImageSet]) -> dict[int, ReferenceImageSet]:
@@ -62,6 +65,12 @@ def _compose_seedance_video_prompt(
 ) -> str:
     if scene.seedance_prompt:
         lines = [scene.seedance_prompt, f"输出分辨率：{production_plan.resolution}。"]
+        if scene.first_frame_intent:
+            lines.append(f"以当前分镜首帧为起点：{scene.first_frame_intent}")
+        if scene.motion_between_frames:
+            lines.append(f"连续动作：{scene.motion_between_frames}")
+        if scene.last_frame_intent:
+            lines.append(f"以当前分镜尾帧状态为终点：{scene.last_frame_intent}")
         if requirements:
             lines.append(f"生成要求：{'；'.join(requirements)}")
         if scene_feedback:
@@ -105,45 +114,36 @@ def _compose_seedance_video_prompt(
 
 
 def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
-    media = get_media_service(state.stage_model_config)
     settings = get_settings().workflow
     refs = _reference_by_scene(state.reference_images)
     failed = set(state.quality_report.failed_scene_indexes)
-    requested = set(state.target_scene_indexes)
+    requested = selected_scene_indexes([scene.scene_index for scene in state.storyboard], state.target_scene_indexes)
     previous_segments = {item.scene_index: item for item in state.video_segments}
     scenes = sorted(state.storyboard, key=lambda item: item.scene_index)
-    generation_plan: list[tuple[StoryboardScene, str | None]] = []
-
-    previous_last_frame_url: str | None = None
-    for scene in scenes:
-        ref = refs.get(scene.scene_index)
-        should_regenerate = (
-            scene.scene_index not in previous_segments
-            or (bool(failed) and scene.scene_index in failed)
-            or (bool(requested) and scene.scene_index in requested)
-        )
-
-        if should_regenerate:
-            first_frame_url = ref.first_frame_url if ref else None
-            if settings.parallel_video_workers <= 1:
-                first_frame_url = previous_last_frame_url or first_frame_url
-            generation_plan.append((scene, first_frame_url))
-        else:
-            previous_last_frame_url = previous_segments[scene.scene_index].last_frame_url
+    if state.retry_count:
+        to_generate = requested & failed
+    elif state.target_scene_indexes:
+        to_generate = requested
+    else:
+        to_generate = requested - {index for index, item in previous_segments.items() if item.video_url}
+    generation_plan = [scene for scene in scenes if scene.scene_index in to_generate]
+    media = get_media_service(state.stage_model_config, planned_videos=len(generation_plan))
 
     logger.info(
         "视频生成计划 scenes={} regenerate={} retry_count={} requested={} failed={} parallel_workers={}",
         len(scenes),
-        [scene.scene_index for scene, _ in generation_plan],
+        [scene.scene_index for scene in generation_plan],
         state.retry_count,
         sorted(requested),
         sorted(failed),
         settings.parallel_video_workers,
     )
 
-    def generate_one(scene: StoryboardScene, first_frame_url: str | None) -> VideoSegment:
+    def generate_one(scene: StoryboardScene, previous_last_frame_url: str | None = None) -> VideoSegment:
         ref = refs.get(scene.scene_index)
         reference_urls = ref.reference_urls if ref else []
+        first_frame_url = (ref.first_frame_url if ref else None) or previous_last_frame_url
+        last_frame_url = ref.last_frame_url if ref else None
         requirements = list(dict.fromkeys([*scene.requirements, *state.production_plan.requirements, *state.common_video_requirements]))
         scene_feedback = feedback_context(state.human_feedback, stage="retry_loop", scene_index=scene.scene_index)
         video_description = _compose_seedance_video_prompt(
@@ -159,6 +159,7 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
             duration=scene.duration or settings.default_duration,
             reference_urls=reference_urls,
             first_frame_url=first_frame_url,
+            last_frame_url=last_frame_url,
             requirements=requirements,
             metadata={
                 "production_plan": state.production_plan.model_dump(),
@@ -176,6 +177,10 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
             reference_urls=reference_urls,
             retry_count=state.retry_count,
             generation_metadata={
+                **result.get("video_usage", {}),
+                "task_id": result.get("task_id"),
+                "first_frame_url": first_frame_url,
+                "last_frame_url": last_frame_url,
                 "requirements": requirements,
                 "human_feedback": scene_feedback,
             },
@@ -186,16 +191,20 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
         max_workers = min(settings.parallel_video_workers, len(generation_plan))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {
-                executor.submit(contextvars.copy_context().run, generate_one, scene, first_frame_url): scene.scene_index
-                for scene, first_frame_url in generation_plan
+                executor.submit(contextvars.copy_context().run, generate_one, scene): scene.scene_index
+                for scene in generation_plan
             }
             for future in as_completed(futures):
                 generated[futures[future]] = future.result()
     else:
-        for scene, first_frame_url in generation_plan:
-            segment = generate_one(scene, first_frame_url)
-            generated[scene.scene_index] = segment
-            previous_last_frame_url = segment.last_frame_url
+        previous_last_frame_url = None
+        for scene in scenes:
+            if scene.scene_index in to_generate:
+                segment = generate_one(scene, previous_last_frame_url)
+                generated[scene.scene_index] = segment
+            else:
+                segment = previous_segments.get(scene.scene_index)
+            previous_last_frame_url = segment.last_frame_url if segment else None
 
     next_segments = [
         generated.get(scene.scene_index) or previous_segments[scene.scene_index]
@@ -209,7 +218,7 @@ def generate_videos_in_retry_node(state: RetryLoopState) -> dict:
 
 def quality_check_in_retry_node(state: RetryLoopState) -> dict:
     settings = get_settings().workflow
-    expected = {scene.scene_index for scene in state.storyboard}
+    expected = selected_scene_indexes([scene.scene_index for scene in state.storyboard], state.target_scene_indexes)
     actual = {segment.scene_index for segment in state.video_segments if segment.video_url}
     missing = sorted(expected - actual)
 
@@ -225,8 +234,12 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
 
     prompt = load_prompt("quality_check")
     prompt_values = {
-        "video_segments": json.dumps(model_dump_list(state.video_segments), ensure_ascii=False),
-        "storyboard": json.dumps(model_dump_list(state.storyboard), ensure_ascii=False),
+        "video_segments": json.dumps(
+            model_dump_list([item for item in state.video_segments if item.scene_index in expected]), ensure_ascii=False
+        ),
+        "storyboard": json.dumps(
+            model_dump_list([item for item in state.storyboard if item.scene_index in expected]), ensure_ascii=False
+        ),
         "min_quality_score": settings.min_quality_score,
     }
     user_prompt = render_prompt(
@@ -241,14 +254,14 @@ def quality_check_in_retry_node(state: RetryLoopState) -> dict:
     )
 
     score = float(raw_report.overall_score)
-    failed_scene_indexes = raw_report.failed_scene_indexes
+    failed_scene_indexes = sorted(expected.intersection(raw_report.failed_scene_indexes))
 
-    is_passed = bool(raw_report.is_passed) and score >= settings.min_quality_score
+    is_passed = bool(raw_report.is_passed) and score >= settings.min_quality_score and not raw_report.failed_scene_indexes
     report = QualityReport(
         overall_score=score,
         is_passed=is_passed,
         details=raw_report.details,
-        failed_scene_indexes=[int(item) for item in failed_scene_indexes if str(item).isdigit()],
+        failed_scene_indexes=failed_scene_indexes,
     )
     logger.info(
         "质检完成 score={} passed={} failed_scene_indexes={}",
@@ -268,7 +281,7 @@ def should_continue_retry(state: RetryLoopState) -> str:
     if state.is_quality_passed:
         logger.info("重试判断 decision=passed retry_count={}", state.retry_count)
         return "passed"
-    if state.retry_count < state.max_retry:
+    if state.quality_report.failed_scene_indexes and state.retry_count < state.max_retry:
         logger.info("重试判断 decision=retry retry_count={} max_retry={}", state.retry_count, state.max_retry)
         return "retry"
     logger.info("重试判断 decision=stop retry_count={} max_retry={}", state.retry_count, state.max_retry)

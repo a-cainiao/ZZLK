@@ -15,6 +15,8 @@ from graphs.nodes.story_gen_node import story_gen_node
 from graphs.nodes.storyboard_node import storyboard_node
 from graphs.nodes.video_integration_node import video_integration_node
 from graphs.state import GlobalState, StageExecution, StageName
+from services.media_policy import current_media_session, media_session
+from settings import get_settings
 from workflow_labels import stage_label
 
 
@@ -40,22 +42,29 @@ WORKFLOW_STAGE_ORDER: list[StageName] = [
 
 
 def call_retry_loop_node(state: GlobalState) -> dict[str, Any]:
-    result = retry_loop_subgraph.invoke(
-        {
-            "storyboard": state.storyboard,
-            "reference_images": state.reference_images,
-            "production_plan": state.production_plan,
-            "common_video_requirements": state.common_video_requirements,
-            "human_feedback": state.human_feedback,
-            "target_scene_indexes": state.target_scene_indexes,
-            "max_retry": state.max_retry,
-            "stage_model_config": state.model_configs.get("retry_loop"),
-        }
-    )
+    session = current_media_session()
+    frame_mode = session.frame_mode if session else get_settings().image.reference_frame_mode
+    # All rounds share one allowance, including the initial pass and concurrent retries.
+    with media_session(mock=False, frame_mode=frame_mode):
+        result = retry_loop_subgraph.invoke(
+            {
+                "storyboard": state.storyboard,
+                "reference_images": state.reference_images,
+                "video_segments": state.video_segments,
+                "production_plan": state.production_plan,
+                "common_video_requirements": state.common_video_requirements,
+                "human_feedback": state.human_feedback,
+                "target_scene_indexes": state.target_scene_indexes,
+                "max_retry": state.max_retry,
+                "stage_model_config": state.model_configs.get("retry_loop"),
+            }
+        )
     return {
         "video_segments": result.get("video_segments", []),
         "quality_report": result.get("quality_report"),
         "is_quality_passed": result.get("is_quality_passed", False),
+        "retry_count": result.get("retry_count", 0),
+        "final_video_url": "",
     }
 
 
@@ -92,7 +101,7 @@ def run_stage_node(stage: StageName, node: StageNode, state: GlobalState) -> dic
                     stage=stage,
                     status="success",
                     message=f"{label}已完成",
-                    retry_count=state.retry_count,
+                    retry_count=update.get("retry_count", state.retry_count),
                     metadata={"duration_ms": duration_ms},
                 ),
             },

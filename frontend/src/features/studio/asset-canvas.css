@@ -1,0 +1,233 @@
+.asset-canvas {
+  display: grid;
+  grid-template-columns: 205px minmax(0, 1fr) 258px;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  height: min(680px, 72dvh);
+  font-size: 13px;
+  color: #273754;
+}
+.asset-canvas aside,
+.ac-settings,
+.ac-center {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  gap: 11px;
+}
+.ac-heading, .asset-canvas .art-row, .ac-links, .ac-inputs, .ac-thumbs,
+.ac-settings .art-kinds {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ac-heading {
+  justify-content: space-between;
+}
+.ac-heading > button, .ac-settings a {
+  color: #5249c9;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ac-heading > button:disabled {
+  color: #8290ae;
+}
+.ac-settings, .ac-list {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-right: 5px;
+  overflow-wrap: anywhere;
+}
+.asset-canvas small, .ac-clips {
+  font-size: 12px;
+  color: #667591;
+}
+.ac-list .art-row {
+  width: 100%;
+  padding: 7px;
+  border-radius: 8px;
+  background: #f5f7fb;
+  border: 1px solid transparent;
+  margin-bottom: 6px;
+}
+.ac-list .art-row:hover:not(:disabled), .ac-list .art-row:disabled {
+  background: #f1efff;
+  color: #5446c6;
+  border-color: #dad6fa;
+  opacity: 1;
+}
+.ac-graph {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  background: #f6f8fc;
+  border-radius: 12px;
+  border: 1px solid var(--vs-line);
+  overflow: hidden;
+}
+.ac-graph .studio-canvas-tools {
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--vs-line);
+  padding: 3px;
+  background: white;
+  margin: 8px;
+}
+.ac-graph .react-flow__handle {
+  width: 14px;
+  height: 14px;
+  background: var(--ac-color, #6557db);
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px var(--ac-color, #6557db);
+}
+.ac-card, .ac-target {
+  background: white;
+  border: 1px solid #d8ddec;
+  box-shadow: 0 3px 9px #293a5f0c;
+  border-radius: 13px;
+  padding: 10px 14px;
+  height: 100%;
+}
+.ac-card .art-row > img {
+  object-fit: contain;
+}
+.ac-links {
+  margin-top: 8px;
+}
+.ac-links button, .ac-inputs button {
+  flex: 1;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #f1f3f7;
+  font-size: 12px;
+}
+.asset-canvas [data-to="script"] {
+  --ac-color: #5549cf;
+  --ac-light: #efedff;
+}
+.asset-canvas [data-to="clip"] {
+  --ac-color: #097a6d;
+  --ac-light: #e5f6f1;
+}
+.ac-links button[aria-pressed="true"] {
+  color: var(--ac-color);
+  background: var(--ac-light);
+}
+.ac-target {
+  padding: 10px;
+  color: var(--ac-color);
+  border-color: var(--ac-color);
+}
+.ac-target[data-active="true"] {
+  box-shadow: 0 0 0 4px var(--ac-light);
+  background: var(--ac-light);
+}
+.ac-target button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  font-size: 14px;
+}
+.ac-target span, .ac-clip, .ac-clips > div {
+  display: grid;
+  gap: 5px;
+}
+.ac-settings .art-kinds {
+  background: #f2f4f9;
+  border-radius: 9px;
+  padding: 4px;
+}
+.ac-settings .art-kinds button {
+  flex: 1;
+  font-weight: 500;
+  padding: 6px;
+}
+.ac-settings .art-kinds [aria-pressed="true"] {
+  background: white;
+  color: #554de7;
+  box-shadow: 0 1px 3px #24396015;
+}
+.ac-settings > * {
+  flex-shrink: 0;
+}
+.ac-inputs, .ac-thumbs {
+  flex-wrap: wrap;
+}
+.ac-inputs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  flex: initial;
+}
+.ac-inputs svg {
+  flex: none;
+}
+.ac-clip {
+  border-top: 1px solid var(--vs-line);
+  padding-top: 12px;
+}
+.ac-clip p, .ac-clips p {
+  white-space: pre-wrap;
+}
+.ac-clips > div {
+  margin: 10px 0;
+}
+.ac-clips video {
+  max-height: 260px;
+  border-radius: 8px;
+}
+.ac-thumbs a {
+  text-align: center;
+}
+.ac-thumbs img {
+  width: 64px;
+  height: 58px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: #f3f5fa;
+}
+@media (max-width: 1040px) {
+  .asset-canvas {
+    grid-template-columns: minmax(0, 1fr) 228px;
+  }
+  .asset-canvas aside {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 165px minmax(0, 1fr);
+    align-items: center;
+  }
+  .ac-list {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 6px;
+  }
+  .ac-list .art-row {
+    flex: none;
+    width: 185px;
+  }
+}
+@media (max-width: 740px) {
+  .asset-canvas {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .asset-canvas aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-center {
+    height: 355px;
+  }
+  .ac-settings {
+    overflow: visible;
+    padding-right: 0;
+  }
+}

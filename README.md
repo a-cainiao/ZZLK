@@ -1,12 +1,36 @@
 # Video Agent Workflow
 
+## 导演工作台
+
+新建项目只需输入主题。工作台会读取文字中的时长、镜头数、画幅、风格、观众与声音要求，缺省项可由本地规则或文本模型补齐。可在创建前逐项调整。选择「仅背景音乐」会跳过旁白，在「镜头素材」中导入配乐后可导出成片。详见[自动规划项目参数](docs/导演工作台.md#自动规划项目参数)。
+
+本机启动后，打开右上角「设置 → 模型与密钥」，可以选用现有环境密钥或管理本机密钥。可先检查连接，再按需试发一条文本或仅启用 1 张图片的额度。具体步骤见 [第一次真实测试](docs/导演工作台.md#第一次真实测试)。
+
+「图片与视频」支持[调整每次真实生图上限](docs/导演工作台.md#调整每次真实生图上限)，填写 0 至 120 的整数，0 表示关闭。也可在执行预览中按本次镜头的用图数量填写，保存后重新预览，确认前不会提交生成请求。
+
+点「08 视频片段 → 视频规格」可为全片或指定镜头选择 Seedance 2.0 Mini、Fast、标准版及清晰度。新工作台默认 Mini 480p，真实视频额度为 0。可以先问导演「这 3 镜用 Mini 480p 和 Fast 720p 各要多少钱」，也可以在预览核对逐镜费用、复用结果和预算。详见[视频规格与费用](docs/导演工作台.md#视频规格与费用)。
+
+使用 [Seedream 5.5](docs/导演工作台.md#使用-seedream-55) 时，请填入完整模型 ID `doubao-seedream-5-5-261028`。工作台会逐张生成，首尾帧占两次生图请求。已完成部分镜头时可以在执行预览中勾选「复用有效结果」。
+
+「映作」工作台是统一入口。导演对话、制作画布、素材库和分镜编辑器使用同一份项目。项目数据默认保存在 `runtime/studio.sqlite3`。开发环境使用一个后端进程。
+
+小说改编或连续短片可以先在「素材库」锁定角色三视图和常驻场景。运行「要素提取」后，也可以在「剧本清单」点「AI 生图」预览一张基准图方案，或点「手动上传」从本地图片建卡。锁定后按实际入画的要素绑定图片。打开「素材画布」可以从角色和场景连线到剧本或独立短片。详见[角色定妆、场景与素材画布](docs/导演工作台.md#角色定妆场景与素材画布)。
+
+在清单中点「添加生图参考」，可以给不同图片指定脸型、服装、体型等用途，用多张设计图制作同一张角色三视图。场景和道具也能分开参考布局或材质。详见[用多张参考图设计同一角色](docs/导演工作台.md#用多张参考图设计同一角色)。
+
+首次使用可发送「做一个15秒的城市夜景宣传视频，设计3个镜头，只给第2镜做首尾帧，暂时不要生成视频」。运行预览应显示前七步、模拟 2 张图片和 0 段视频。也可以选中「完整剧本」粘贴自己的文本，再单独运行「要素提取」与「分镜设计」。
+
+工作台先提取剧本要素，再设计分镜、绑定素材和制作参考帧。新项目按镜头选择首帧或首尾帧。已有项目可在「分镜与时间线」核对每镜要素，或问导演「哪些镜头需要首尾帧？」。只调整设置不会生图。已有首帧时可说「只给第 2 镜补尾帧」。详见 [分镜要素与用图检查](docs/导演工作台.md#分镜要素与用图检查)。
+
+安装依赖后在项目根目录运行 `python scripts/studio_dev.py` 可一键启动前后端并自动避开被占用的端口。默认使用本地规划和模拟工具，生成剪辑清单。要导出 MP4，可以在「镜头素材」导入已有片段，或通过「本地剪辑」拼接视频、添加字幕或离线配音。需要本机安装 FFmpeg 和 ffprobe。完整操作、调试方式与费用开关见 [导演工作台指南](docs/导演工作台.md)。
+
 前后端分离结构：
 
 - `backend/`: LangGraph + FastAPI 后端
-- `frontend/`: React + TypeScript + Vite 前端控制台
+- `frontend/`: React + TypeScript + Vite 导演工作台
 - `.env.example`: 统一配置模板
 
-配置只从环境变量读取。复制 `.env.example` 为 `.env` 后按需修改：
+部署环境通过环境变量读取配置。本机工作台还支持上面的模型设置。没有本地配置时可复制模板并按需修改。
 
 ```powershell
 Copy-Item .env.example .env
@@ -111,13 +135,15 @@ MEDIA_PROVIDER=mock
 
 ## 使用火山方舟视频生成
 
+真实生成默认关闭。环境模式下，显式开启 `MEDIA_ALLOW_REAL_VIDEO` 或 `MEDIA_ALLOW_REAL_IMAGES` 后供应商请求可能计费，视频和图片还受 `MEDIA_MAX_REAL_VIDEOS` 与 `MEDIA_MAX_REAL_IMAGES` 限制。环境模式的导演工作台另需 `STUDIO_ENABLE_REAL_MEDIA=true`。本机启动脚本也支持单独在设置页开放临时额度。工作台的真实媒体任务均需逐次预览确认，旧接口没有这个确认步骤。
+
 `.env` 中将媒体后端切到方舟，密钥仍只从环境变量读取：
 
 ```env
 MEDIA_PROVIDER=volcengine
 VOLCENGINE_API_KEY=
 VOLCENGINE_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
-VIDEO_MODEL=doubao-seedance-2-0-260128
+VIDEO_MODEL=doubao-seedance-2-0-mini-260615
 VIDEO_GENERATION_MODE=first_last_frame
 VIDEO_RATIO=adaptive
 VIDEO_RESOLUTION=480p
@@ -210,8 +236,7 @@ BACKEND_CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhos
 - `backend/src/graphs/loop_graph_retry.py`: 视频生成/质检重试子图
 - `backend/src/services/`: LLM 和媒体适配层
 - `backend/prompts/`: Markdown 提示词，支持 Jinja 占位符
-- `frontend/`: React/Vite 前端控制台
-- `frontend/legacy/`: 旧静态 HTML 预览页
+- `frontend/`: React/Vite 导演工作台
 
 
 ## 豆包价格

@@ -1,0 +1,155 @@
+.vc-settings,
+.vc-quote,
+.vc-picker,
+.vc-export,
+.vc-player,
+.vc-take-info,
+.vc-clip-settings {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  font-size: 13px;
+}
+.vc-settings { gap: 15px; }
+.vc-review { padding: 12px; border: 1px solid #efdbad; border-radius: 10px; background: #fffbf2; font-size: 13px; }
+.vc-review summary { color: #815312; cursor: pointer; font-weight: 600; }
+.vc-review p { margin: 7px 0 0; color: #52617b; font-size: 12px; overflow-wrap: anywhere; }
+.vc-review-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+  align-items: start; gap: 8px; margin: 10px 0; max-height: min(410px, 44dvh); overflow-y: auto;
+}
+.vc-review article { min-width: 0; padding: 10px; border: 1px solid var(--vs-line); border-radius: 8px; background: white; }
+.vc-review article[data-selected="true"] { border-color: var(--accent-studio); background: #f5f6ff; }
+.vc-review .ref-view > button > img { height: 108px; }
+.vc-review .ref-list { padding-bottom: 0; }
+.vc-short { display: grid; gap: 4px; padding: 10px; background: #fff7e8; border-radius: 8px; color: #834715; }
+.vc-quote, .vc-export {
+  border: 1px solid #dfe4f1;
+  background: #f8f9fe;
+  padding: 14px;
+  border-radius: 12px;
+}
+.vc-heading, .vc-node, .vc-check, .vc-link, .vc-heading strong, .vc-shots b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.vc-heading, .vc-node {
+  justify-content: space-between;
+  color: #53637e;
+  font-size: 12px;
+}
+.vc-heading strong, .vc-take-info strong { color: #24324f; font-size: 14px; }
+.vc-heading b { font-size: 21px; color: #343293; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vc-heading em {
+  color: #147461;
+  background: #e2f5ee;
+  font-style: normal;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.vc-node { margin-top: 9px; }
+.vc-node .vs-secondary { color: #3e409e; padding: 5px 8px; }
+.vc-link { color: var(--accent-studio); font-size: 12px; font-weight: 550; }
+.vc-link:hover:not(:disabled) { text-decoration: underline; }
+.vc-settings small, .vc-picker small, .vc-quote small, .vc-export small, .vc-take-info small, .vc-history p {
+  font-size: 12px;
+  color: var(--secondary-text);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.vc-presets, .vc-select, .vc-sizes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.vc-select { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 14px; }
+.vc-sizes { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 9px; background: #eaeef6; }
+.vc-sizes button, .vc-presets button {
+  font-size: 12px;
+  border-radius: 7px;
+  min-height: 35px;
+  font-weight: 550;
+  padding: 4px 1px;
+  color: #535f74;
+}
+.vc-presets button {
+  border: 1px solid var(--vs-line);
+  background: white;
+  padding: 8px 2px;
+  display: grid;
+  gap: 1px;
+}
+.vc-presets strong { font-size: 13px; font-weight: 600; }
+.vc-presets small { font-size: 11px; }
+.vc-sizes button:hover:not(:disabled), .vc-presets button:hover:not(:disabled) { color: var(--accent-studio); }
+.vc-sizes button:disabled { opacity: .46; cursor: not-allowed; }
+.vc-sizes button[aria-pressed="true"] { color: #4a43c7; background: white; box-shadow: 0 1px 5px #152b511c; }
+.vc-presets button[aria-pressed="true"] { background: #f0efff; border-color: #928bea; color: #4a43c7; }
+.vc-presets button[aria-pressed="true"] small { color: inherit; }
+.vc-compare { min-width: 0; color: var(--secondary-text); font-size: 12px; }
+.vc-compare summary { color: #4843ad; cursor: pointer; width: fit-content; }
+.vc-compare table {
+  margin: 7px 0;
+  table-layout: fixed;
+  width: 100%;
+  background: white;
+  border: 1px solid var(--vs-line);
+  border-radius: 8px;
+  border-collapse: separate;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.vc-compare th { font-weight: 550; padding: 5px 0; }
+.vc-compare td { border-top: 1px solid #eef0f7; color: #a0a9ba; }
+.vc-compare button { width: 100%; padding: 7px 0; border-radius: 5px; color: #293857; }
+.vc-compare button:hover:not(:disabled), .vc-compare button[aria-pressed="true"] { color: #4641bf; background: #eeedff; }
+.vc-clip-settings .vc-select { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.vc-clip-settings .vc-sizes button { font-size: 11px; }
+.vc-clip-settings .vc-compare table { font-size: 11px; }
+.vc-shots, .vc-lines > div, .vc-history > div {
+  max-height: min(32vh, 305px);
+  overflow: auto;
+  border: 1px solid var(--vs-line);
+  border-radius: 9px;
+  background: white;
+  scrollbar-width: thin;
+}
+.vc-shots label, .vc-line {
+  display: grid;
+  grid-template-columns: 15px auto minmax(0, 1fr) auto minmax(132px, auto);
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.vc-shots label + label, .vc-line + .vc-line { border-top: 1px solid #eef0f7; }
+.vc-shots label[data-selected="true"] { background: #f2f2ff; }
+.vc-shots span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-shots b { color: #657393; justify-content: flex-end; font-weight: 500; }
+.vc-shots b[data-custom="true"] { font-weight: 650; color: #4942be; }
+.vc-shots input, .vc-check input { accent-color: var(--accent-studio); }
+.vc-lines summary, .vc-history summary { cursor: pointer; color: #405078; font-size: 12px; }
+.vc-lines > div { max-height: 165px; margin: 6px 0; }
+.vc-line { grid-template-columns: .8fr 2fr 1fr auto; cursor: default; gap: 6px; padding: 5px 10px; }
+.vc-line small { display: block; font-size: 11px; }
+.vc-quote .ms-preview-limit { margin: 0; border-top: 1px solid var(--vs-line); padding-top: 10px; }
+.vc-settings .vs-foot { flex-wrap: wrap; }
+.vc-take-info, .vc-player { gap: 3px; overflow-wrap: anywhere; }
+.vc-history > div { max-height: 386px; margin-top: 6px; }
+.vc-history article { display: grid; gap: 6px; min-width: 0; padding: 10px; }
+.vc-history article + article { border-top: 1px solid var(--vs-line); }
+.vc-history .vc-player video { height: 145px; }
+.vc-placeholder { display: flex; padding: 8px; gap: 5px; background: #f7f8ff; align-items: center; }
+@media (max-width: 560px) {
+  .vc-select { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .vc-presets small { font-size: 10px; }
+  .vc-shots label { grid-template-columns: 15px auto minmax(0, 1fr) auto; gap: 6px; }
+  .vc-shots b { grid-column: 2/-1; justify-content: flex-start; }
+  .vc-quote { padding: 10px; }
+  .vc-heading b { font-size: 18px; }
+}

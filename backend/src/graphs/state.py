@@ -89,11 +89,15 @@ class KeyElement(BaseModel):
     type: Literal["role", "scene", "object"] = "scene"
     name: str
     description: str = ""
+    aliases: list[str] = Field(default_factory=list, max_length=12)
     keywords: list[str] = Field(default_factory=list)
 
 
 class StoryboardScene(BaseModel):
     scene_index: int = Field(..., ge=1)
+    element_ids: list[str] | None = Field(default=None, max_length=100)
+    frame_recommendation: Literal["", "first_frame_only", "first_last_frame"] = ""
+    frame_reason: str = Field(default="", max_length=300)
     content_type: str = ""
     shot_function: str = ""
     title: str = ""
@@ -117,6 +121,9 @@ class StoryboardScene(BaseModel):
 
     @model_validator(mode="after")
     def fill_compatible_fields(self) -> "StoryboardScene":
+        # Partial revisions use exclude_unset. Compatibility defaults are not
+        # model-authored edits, even though assigning them marks them as set.
+        implicit = {"description", "visual_action", "ai_visual_prompt"} - self.model_fields_set
         if not self.description:
             self.description = "；".join(
                 item
@@ -132,6 +139,7 @@ class StoryboardScene(BaseModel):
             self.ai_visual_prompt = self.description
         if not self.visual_action and self.description:
             self.visual_action = self.description
+        self.model_fields_set.difference_update(implicit)
         return self
 
 
@@ -174,6 +182,9 @@ class GlobalState(BaseModel):
     asset_library_path: str = ""
     uploaded_assets: list[AssetItem] = Field(default_factory=list)
     available_assets: list[AssetItem] = Field(default_factory=list)
+    bound_references: dict[int, list[dict]] = Field(default_factory=dict)
+    bound_elements: dict[int, list[dict]] = Field(default_factory=dict)
+    retained_first_frames: dict[int, str] = Field(default_factory=dict)
     human_feedback: list[HumanFeedback] = Field(default_factory=list)
     model_configs: dict[StageName, StageModelConfig] = Field(default_factory=dict)
     target_scene_indexes: list[int] = Field(default_factory=list)

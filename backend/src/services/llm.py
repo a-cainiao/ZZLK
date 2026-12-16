@@ -10,9 +10,12 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from services.llm_providers.base import BaseLLMProvider
 from services.llm_providers.mock_provider import MockLLMProvider
 from services.llm_providers.openai_compatible_provider import OpenAICompatibleLLMProvider
+from services.llm_providers.studio_http import StudioHTTPProvider
 from services.llm_providers.volcengine_provider import VolcEngineArkLLMProvider
 from services.json_utils import parse_json_strict
 from services.llm_types import LLMRawResult, LLMStructuredParseError
+from services.studio_models import current_text
+from services.studio_usage import measure_call, token_usage
 from settings import LLMSettings, _llm_api_key, _llm_base_url, get_settings
 from workflow_labels import purpose_label
 
@@ -40,11 +43,13 @@ class LLMService:
             env_name = api_key_env_name(self.settings.provider)
             raise RuntimeError(f"{env_name} is required when LLM_PROVIDER={self.settings.provider}")
 
-        result = self._provider.invoke(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            purpose=purpose,
-        )
+        with measure_call(purpose, self.settings.provider) as record:
+            result = self._provider.invoke(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                purpose=purpose,
+            )
+            record.update(token_usage(result.usage))
         logger.info(
             "LLM 响应完成 provider={} model={} purpose={} purpose_name={} response_len={} client={} finish_reason={}",
             self.settings.provider,
@@ -94,7 +99,7 @@ class LLMService:
                 purpose,
                 purpose_label(purpose),
                 schema_name,
-                exc.errors(),
+                exc.errors(include_input=False, include_context=False),
             )
             raise LLMStructuredParseError(
                 provider=self.settings.provider,
@@ -122,12 +127,18 @@ def api_key_env_name(provider: str) -> str:
 def build_llm_provider(settings: LLMSettings) -> BaseLLMProvider:
     if settings.provider == "mock":
         return MockLLMProvider(settings)
+    if current_text() is not None:
+        return StudioHTTPProvider(settings)
     if settings.provider == "volcengine":
         return VolcEngineArkLLMProvider(settings)
     return OpenAICompatibleLLMProvider(settings)
 
 
 def merge_llm_settings(overrides: Any | None = None) -> LLMSettings:
+    # A per-stage override must never redirect an interactive profile's credential.
+    profile = current_text()
+    if profile is not None:
+        return profile
     base = get_settings().llm
     if overrides is None:
         return base

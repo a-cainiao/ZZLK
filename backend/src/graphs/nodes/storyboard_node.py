@@ -1,17 +1,23 @@
 """Storyboard planning node."""
 from __future__ import annotations
 
+import json
+
 from graphs.nodes.common import feedback_context, load_prompt, model_config_for_stage
 from graphs.state import GlobalState, StoryboardScene
 from services.llm import get_llm_service, render_prompt
 from services.llm_types import LLMStructuredParseError
+from services.shot_design import element_catalog
 
 
 def storyboard_node(state: GlobalState) -> dict:
     prompt = load_prompt("storyboard")
     plan = state.production_plan
     story_text = state.story
-    user_prompt = render_prompt(prompt.user, {"story": story_text})
+    user_prompt = render_prompt(prompt.user, {
+        "story": story_text, "user_request": state.user_request,
+        "key_elements": json.dumps(element_catalog(state.key_elements), ensure_ascii=False),
+    })
     extra_context = "\n".join(
         item
         for item in [

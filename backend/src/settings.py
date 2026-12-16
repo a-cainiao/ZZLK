@@ -9,6 +9,8 @@ from typing import Literal
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
+from services.seedance import MINI
+
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_ROOT.parent
@@ -18,7 +20,7 @@ class LLMSettings(BaseModel):
     provider: Literal["mock", "openai", "dashscope", "volcengine", "kimi"] = "mock"
     model: str = "doubao-seed-2-0-pro-260215"
     base_url: str | None = None
-    api_key: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
     temperature: float = 0.5
     max_tokens: int | None = None
 
@@ -66,7 +68,7 @@ class LoggingSettings(BaseModel):
 
 
 class VideoGenerationSettings(BaseModel):
-    model: str = "doubao-seedance-1-5-pro-251215"
+    model: str = MINI
     generation_mode: Literal["first_last_frame", "first_frame_only", "reference_image", "text_only"] = "first_last_frame"
     resolution: str = "480p"
     ratio: str = "16:9"
@@ -79,7 +81,7 @@ class VideoGenerationSettings(BaseModel):
     return_last_frame: bool = True
     service_tier: Literal["default", "flex"] = "default"
     callback_url: str | None = None
-    api_key: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
     base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
 
 
@@ -256,7 +258,7 @@ def get_settings() -> AppSettings:
     )
 
     video = VideoGenerationSettings(
-        model=_env_str("VIDEO_MODEL", "doubao-seedance-1-5-pro-251215"),
+        model=_env_str("VIDEO_MODEL", MINI),
         generation_mode=_env_str("VIDEO_GENERATION_MODE", "first_last_frame"),
         resolution=_env_str("VIDEO_RESOLUTION", "480p"),
         ratio=_env_str("VIDEO_RATIO", "16:9"),
