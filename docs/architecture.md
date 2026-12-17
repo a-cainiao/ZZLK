@@ -18,78 +18,18 @@ See [the workbench guide](导演工作台.md#角色定妆场景与素材画布) 
 
 The preview signature covers the project revision, model settings revision, requested scope, and resolved estimate. Each dispatched shot reads the frozen spec. The harness stops before paid video submission if the storyboard changes estimated shot durations. Progress is checkpointed per paid shot. The version list holds metadata and local file keys. Adopting a take invalidates downstream editing without requesting new media. Export size and optional sharpening apply locally.
 
-## LangGraph and compatibility APIs
+## Execution and debugging
 
-The backend also exposes the existing LangGraph application under `backend/`:
+The workbench sends plans to `/studio/projects/{project}/preview` and starts the reviewed plan at `/studio/projects/{project}/run`. The same project API handles a single step, a set of steps, or the entire canvas. The harness checks dependencies, computes the shot scope, dispatches specialists and saves checkpoints. Clients read the current run from the project, request a pause between steps and inspect revisions and traces. See the [runnable example](../backend/README.md#用脚本调试分镜).
 
-1. `outline_gen`: generate a video/story outline from `user_request`
-2. `story_gen`: expand the outline into complete story/video content and extract key roles, scenes, and objects
-3. `storyboard`: create structured storyboard scenes
-4. `generate_ref_images`: create reference artifacts per scene
-5. `retry_loop`: generate video segments and evaluate quality
-6. `video_integration`: create the final video artifact
-7. `asset_management`: write an asset library manifest
+### Standalone LangGraph workflow
 
-Runtime adapters live in `backend/src/services`:
+The [compiled graph](../backend/src/graphs/graph.py) remains available through `main_graph.invoke`, `main_graph.ainvoke` and the [flow CLI](../backend/README.md#langgraph-命令行). This pipeline initializes its own state, runs outline, story and element extraction, storyboard and reference generation, invokes the [retry subgraph](../backend/src/graphs/loop_graph_retry.py), then integrates and archives the result. Its optional MySQL snapshots are separate from studio project revisions.
 
-- `llm.py`: mock or OpenAI-compatible chat model
-- `media.py`: mock local media backend
-- `assets.py`: load user assets from a manifest or directory, create keywords,
-  and match role/scene/object assets to storyboard scenes
+The two execution paths share production nodes and service adapters. The studio schedules element extraction and binding separately and checkpoints paid video shots individually. In the standalone graph, the retry subgraph selects failed shots and shares a budget across attempts. The CLI reads environment settings directly. Studio preview confirmations apply only to project operations.
 
-The public graph state now carries production-facing context:
+## Adapters and development
 
-- `production_plan`: target platform, aspect ratio, resolution, style,
-  negative prompts, and user requirements
-- `common_video_requirements`: reusable vertical-video constraints, such as
-  safe areas, centered subject framing, subtitle space, and no watermark
-- `asset_library_path`: local directory or JSON manifest path
-- `uploaded_assets`: manually registered role, supporting role, scene, object,
-  audio, or video assets
-- `human_feedback`: stage-scoped instructions and attachments that can be used
-  to rerun only part of the workflow
-- `target_scene_indexes`: restricts reference image or video regeneration to
-  selected storyboard scenes
-
-Stage rerun is exposed through HTTP rather than hidden inside a node. The
-`/rerun_stage` endpoint accepts the previous state snapshot, a stage name, new
-human feedback, and optional scene indexes. It replays downstream nodes from the
-requested stage so a failed video segment can be regenerated without repeating
-successful reference image work.
-
-Video segment generation supports configurable parallelism through
-`PARALLEL_VIDEO_WORKERS`. The retry subgraph keeps previously successful
-segments and regenerates only failed or user-selected scenes.
-
-Model and infrastructure switching is represented as service configuration:
-
-- `LLM_PROVIDER=mock|openai|dashscope|volcengine|kimi`
-- `MEDIA_PROVIDER=mock|dashscope|volcengine`
-- `STORAGE_PROVIDER=local|mysql`
-- `OBJECT_STORAGE_PROVIDER=local|oss|s3`
-- `REDIS_ENABLED=true|false`
-
-Provider SDKs should stay inside `backend/src/services` adapters. Graph nodes
-must continue to depend only on project protocols and Pydantic state models, so
-the default mock backend remains runnable on Windows/conda.
-
-Prompts live in `backend/prompts` as Markdown files. Prompt files use level-two
-headings such as `## System`, `## User`, `## First Frame`, and support Jinja
-placeholders.
-
-Configuration is loaded from `.env` only. Non-secret settings from the removed
-JSON config are represented as environment variables in `.env.example`; actual
-secret values are intentionally absent. The mock media backend writes JSON
-artifacts under `runtime/media`. This keeps Windows development fast and
-dependency-light. Linux deployment can reuse the same graph and replace service
-adapters without touching node contracts.
-
-Frontend code belongs under `frontend/`. It is a React + TypeScript + Vite
-single-page app with Tailwind CSS, shadcn/ui source components, TanStack Query,
-and React Router. It talks to the backend only through HTTP APIs rather
-than importing backend modules.
-
-During local development, the frontend defaults to `VITE_API_BASE_URL=/api`.
-Vite proxies `/api/*` to `http://127.0.0.1:5000/*`, so the app can call
-`/health`, `/run`, `/rerun_stage`, and asset APIs without browser CORS friction.
-The single studio UI uses `/studio` for project revisions, asset bindings, and execution.
+- Providers live in [services](../backend/src/services/). [Markdown prompts](../backend/prompts/) use level-two headings and Jinja placeholders.
+- The local launcher uses mock providers and local storage by default. Simulated media have in-memory `mock://` identifiers. [Environment settings](../.env.example) select providers and optional infrastructure.
+- The React frontend uses HTTP. Vite proxies `/api/*` to the selected backend, normally `http://127.0.0.1:5000/*`. The API also exposes health, independent asset registration and [OSS operations](oss接口文档.md).
