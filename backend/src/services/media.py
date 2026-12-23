@@ -25,6 +25,7 @@ from services import seedream
 from services.seedance import validate_spec
 from services.video_cost import cost_fen
 from settings import get_settings
+from services.studio_runtime import current_operation
 
 
 TERMINAL_SUCCESS_STATUSES = {"succeeded", "completed", "success"}
@@ -288,6 +289,8 @@ class MediaService:
                         raise IncompleteImagePair(artifacts[0].url) from None
                     raise ValueError("服务已返回结果，但图片未能保存。请先核对供应商记录，避免重复计费。") from None
                 artifacts.append(ReferenceImageArtifact(url=uri, size=item.get("size", "")))
+                if op := current_operation():
+                    op.saved(uri)
                 continue
             local_path = ""
             output_url = image_url
@@ -385,6 +388,8 @@ class MediaService:
         sequence = payload.get("sequential_image_generation_options", {})
         count = sequence.get("max_images", payload.get("n", 1))
         self.budget.check("image", count, reserve=True)
+        if self.studio and (op := current_operation()):
+            op.before_send("image", count)
         try:
             response = requests.post(
                 f"{self.video_settings.base_url.rstrip('/')}/images/generations",
@@ -516,6 +521,8 @@ class MediaService:
             len(content) - 1,
         )
 
+        if self.studio and (op := current_operation()):
+            op.before_send("video", 1)
         create_result = self._ark_create_task(payload)
         task_id = _deep_get(create_result, "id") or _deep_get(create_result, "task_id") or _deep_get(create_result, "data.task_id")
         if not task_id:
@@ -523,6 +530,8 @@ class MediaService:
                 raise ValueError("方舟未返回视频任务编号，请先核对任务和账单，未自动重试。")
             raise RuntimeError(f"Volcengine video task creation did not return a task id: {create_result}")
 
+        if self.studio and (op := current_operation()):
+            op.received(task_id)
         logger.info("视频任务已提交 scene={} task_id={}", scene_index, task_id)
         try:
             result = self._ark_wait_for_task(str(task_id))
@@ -547,10 +556,12 @@ class MediaService:
             tokens = _deep_get(result, "usage.completion_tokens")
             if tokens is None:
                 tokens = _deep_get(result, "data.usage.completion_tokens")
-            metadata = {"actual_size": clip.get("size", "")}
+            metadata = {"actual_size": clip.get("size", ""), "sha256": clip["sha256"]}
             if type(tokens) is int and tokens >= 0:
                 metadata.update(completion_tokens=tokens,
                                 usage_fen=cost_fen(payload["model"], payload["resolution"], tokens))
+            if op := current_operation():
+                op.saved(clip["video_url"], metadata.get("usage_fen"), clip_result=metadata)
             return {"video_url": clip["video_url"], "task_id": task_id, "video_usage": metadata}
         video_url = self._archive_remote_media(
             video_url,
@@ -578,6 +589,36 @@ class MediaService:
                 "metadata": metadata or {},
             },
         }
+
+    def recover_studio_clip(self, task_id: str, spec: dict) -> dict:
+        """Read and archive an existing task. No creation or fallback submission."""
+        if not self.studio or not self.video_settings.api_key or self.settings.provider != "volcengine":
+            raise ValueError("请先在原账号配置媒体密钥。核对只查询原任务，不会创建视频")
+        try:
+            result = self._ark_get_task(task_id)
+        except Exception:
+            raise ValueError("未能查询原任务，请核对账号和任务状态。没有发起新任务") from None
+        received = _deep_get(result, "id") or _deep_get(result, "task_id") or _deep_get(result, "data.id")
+        if received and str(received) != task_id:
+            raise ValueError("供应商返回了其他任务，未导入")
+        status = str(_deep_get(result, "status") or _deep_get(result, "data.status") or "").lower()
+        if status in TERMINAL_FAILURE_STATUSES:
+            raise ValueError("原任务失败或已过期，请核对实际扣费后标记处理结果")
+        url = _extract_video_url(result)
+        if not url or status not in TERMINAL_SUCCESS_STATUSES:
+            raise ValueError("原任务尚无可下载的结果，请稍后再核对")
+        from services.studio_generation import store_generated_clip
+        try:
+            clip = store_generated_clip(*self.studio[:2], url, spec.get("request_duration", spec["duration"]))
+        except Exception:
+            raise ValueError("原任务已完成，下载或校验未成功。可以再次核对原任务") from None
+        tokens = _deep_get(result, "usage.completion_tokens")
+        if tokens is None:
+            tokens = _deep_get(result, "data.usage.completion_tokens")
+        usage = {"task_id": task_id, "actual_size": clip.get("size", ""), "sha256": clip["sha256"]}
+        if type(tokens) is int and tokens >= 0:
+            usage.update(completion_tokens=tokens, usage_fen=cost_fen(spec["model"], spec["resolution"], tokens))
+        return dict(video_url=clip["video_url"], **usage)
 
     def _archive_remote_media(self, url: str, *, category: str, prefix: str) -> str:
         """Copy generated remote media into OSS when it is the selected store."""

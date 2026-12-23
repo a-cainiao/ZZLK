@@ -20,10 +20,12 @@ type InspectorProps = {
   onRun: (id: string) => void
   onVideo?: () => void
   onTakes?: () => void
+  onReviewShot: (i: number) => void
+  onTask: () => void
 }
 
 type Draft = { original: string; text: string; error?: string }
-const tabs = ["输入", "产物", "日志"] as const
+const tabs = ["输入", "产物", "日志", "验收"] as const
 const editable = new Set(["outline_gen", "story_gen", "storyboard", "asset_binding"])
 const labels: Record<string, string> = {
   user_request: "创作要求",
@@ -66,6 +68,8 @@ const labels: Record<string, string> = {
   end: "终点",
   audio: "音轨",
   clip: "片段",
+  clip_in: "原片入点",
+  missing_shots: "待补原片",
   format: "格式",
   simulated: "模拟",
   assets: "素材",
@@ -92,7 +96,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function fieldText(key: string, value: unknown): string {
   if (typeof value === "boolean") return value ? "是" : "否"
-  if (["start", "end", "duration", "duration_seconds"].includes(key)) return value + " 秒"
+  if (["start", "end", "clip_in", "duration", "duration_seconds"].includes(key)) return value + " 秒"
+  if (key === "missing_shots" && Array.isArray(value)) return "第 " + value.join("、") + " 镜"
+  if (key === "clip" && String(value).startsWith("mock://missing/")) return "保留时长，待补原片"
   if (key === "frame_mode") return frameLabels[value as keyof typeof frameLabels] || String(value)
   if (key === "audio_mode") return audioLabels[value as AudioMode] || String(value)
   if (key === "type") {
@@ -152,6 +158,7 @@ function Artifact({ value, projectId, designs, elements }: { value: unknown; pro
             <details key={index} open={index === 0}>
               <summary>
                 {row.scene_index != null && <b>第 {String(row.scene_index)} 镜</b>}
+                {row.source === "missing" && <small className="pr-warning">缺原片</small>}
                 <span>{title}</span>
                 {row.duration != null && <small>{String(row.duration)}s</small>}
               </summary>
@@ -239,6 +246,73 @@ function DataView({ data, children }: { data: unknown; children: React.ReactNode
   )
 }
 
+function StepReview({project: p, step, onReviewShot, onTask}: Pick<InspectorProps, "project" | "step" | "onReviewShot" | "onTask">) {
+  const id = step.id
+  const target = id === "quality_check" ? "video_generation" : id
+  const task = p.director_task
+  const check = task?.checks.find(c => c.node === id || (!c.node && c.label === step.label))
+  const findings = task?.findings.filter(f => f.node === id) || []
+  const history = (p.reviews || []).filter(r => r.target === target).reverse()
+  const locked = p.locks[target] || []
+  const pending = ["generate_ref_images", "video_generation"].includes(target) && p.review.pending_receipts
+  const media = ["generate_ref_images", "video_generation", "voiceover", "video_integration"].includes(target)
+  const shots = media && p.status.storyboard === "success" ? p.outputs.storyboard || [] : []
+  const verdicts = {approved: "人工通过", rejected: "已退回", clear: "撤销意见"}
+  const reused = task?.reused[id] || []
+  return <>
+    <section>
+      <h3>当前版本 · v{p.revision}</h3>
+      {check ? <p>{check.passed ? "导演检查通过" : "待完成导演检查"}
+        {!!check.missing?.length && check.missing[0] !== 0 && " · 第 " + check.missing.join("、") + " 镜"}</p>
+        : <p>本步骤暂无导演验收结果。</p>}
+      {!!reused.length && task?.status !== "stale" && <p>本轮复用{reused[0] === 0 ? "全片结果" : "第 " + reused.join("、") + " 镜"}</p>}
+      {!!locked.length && <p>锁定保护 · 第 {locked.join("、")} 镜</p>}
+      {findings.map((row, n) => <p className={row.resolved ? "" : "inspect-warning"} key={n}>
+        v{row.revision} · {row.detail}{row.resolved ? " · 已复核" : " · 待处理"}</p>)}
+      {pending && !!pending.length && <p className="inspect-warning">第 {pending.join("、")} 镜存在待核对的媒体请求。</p>}
+      {(task || pending && !!pending.length) && <button className="vc-link" onClick={onTask}>查看任务与费用</button>}
+    </section>
+    {!!shots.length && <section>
+      <h3>{target === "video_integration" ? "交付验收" : "逐镜复核"}</h3>
+      {target === "video_integration" ? <p>
+        {p.status.video_integration !== "success" ? "暂无有效交付物" : !p.outputs.video_integration?.video_key
+          ? "剪辑清单 · 未导出 MP4" : <>
+            {p.outputs.video_integration.review ? verdicts[p.outputs.video_integration.review.verdict] : "成片待验收"}
+            <button className="vc-link" onClick={() => onReviewShot(shots[0].scene_index)}>打开成片</button>
+          </>}
+      </p> : shots.map(({scene_index: i}) => {
+        const report = p.valid.quality_check?.includes(i) ? p.outputs.quality_check?.find(r => r.scene_index === i) : undefined
+        const row = target === "voiceover" ? p.outputs.voiceover?.find(r => r.scene_index === i)
+          : target === "generate_ref_images" ? p.outputs.generate_ref_images?.find(r => r.scene_index === i)
+          : p.outputs.video_generation?.find(r => r.scene_index === i)
+        const actual = row && ("video_url" in row ? p.review.local_clips.includes(i)
+          : "audio_url" in row ? row.audio_url.startsWith("studio-speech://") : !!frameKey(row.first_frame_url))
+        const state = target === "voiceover" && p.review.missing_speech?.includes(i) ? "试听文件异常" :
+            target === "video_generation" && p.review.unavailable_clips?.includes(i) ? "原片文件异常" :
+          !p.valid[target]?.includes(i) ? row ? "待更新" : "待准备" :
+          !actual ? target === "voiceover" ? "无试听文件" : target === "video_generation" ? "缺原片" : "无实际参考帧"
+            : target === "video_generation" && p.review.outdated_reviews?.includes(i) ? "剪辑变更，待重审"
+            : row?.review ? verdicts[row.review.verdict] : "未人工审阅"
+        return <div className="inspect-review" key={i}>
+          <button type="button" onClick={() => onReviewShot(i)} aria-label={"查看第 " + i + " 镜素材"}>
+            <b>第 {i} 镜</b><span>{state} ›</span>
+          </button>
+          {target === "video_generation" && report && !p.review.unavailable_clips?.includes(i) && <small>
+            结构通过 · {report.file_status === "passed" ? "文件可解码" : report.file_status === "failed" ?
+              "文件检查失败" : report.file_status === "simulated" ? "模拟记录" : "未检查文件"}
+            {report.warnings?.map(w => <span key={w}>{w}</span>)}
+          </small>}
+          {p.valid[target]?.includes(i) && row?.review?.note && <small>{row.review.note}</small>}
+        </div>
+      })}
+    </section>}
+    {!!history.length && <section><h3>历次人工意见</h3>
+      {history.map(r => <p key={r.revision}>v{r.revision} · {r.scene_index ? "第 " + r.scene_index + " 镜" : "成片"} · {verdicts[r.verdict]}
+        {r.note && " · " + r.note}</p>)}
+    </section>}
+  </>
+}
+
 export function Inspector({
   project,
   onLibrary,
@@ -250,6 +324,8 @@ export function Inspector({
   onRun,
   onVideo,
   onTakes,
+  onReviewShot,
+  onTask,
   onTrace,
   definition,
 }: InspectorProps) {
@@ -338,7 +414,8 @@ export function Inspector({
         ))}
       </div>
       <div key={id + tab} className="inspect-content">
-        {tab !== "日志" && ["asset_binding", "key_elements"].includes(id) && !draft && (
+        {tab === "验收" && <StepReview project={project} step={step} onReviewShot={onReviewShot} onTask={onTask}/>}
+        {(tab === "输入" || tab === "产物") && ["asset_binding", "key_elements"].includes(id) && !draft && (
           <section>
             <button className="vs-secondary" onClick={() => onLibrary()}>管理角色与场景</button>
             {id === "asset_binding" && designs?.map((d) => d.binding_issues?.length ?

@@ -5,6 +5,38 @@ export type FrameStrategy = FrameMode | "auto"
 export type FrameOverrides = Record<number, FrameMode>
 export type Resolution = "480p" | "720p" | "1080p" | "4k"
 export type VideoChoice = { model: string; resolution: Resolution }
+export type FileIssue = {
+  name: string
+  label: string
+  size: number
+  status: "missing" | "changed" | "conflict" | "unavailable"
+  sha256: string
+  receipt: string
+}
+export type FileAudit = {
+  revision: number
+  count: number
+  verified: number
+  total_bytes: number
+  unchecked: number
+  over_limit: boolean
+  issues: FileIssue[]
+}
+export type DeliveryCheck = {
+  revision: number
+  verdict: "unchecked" | "approved" | "rejected"
+  ready: boolean
+  receipt?: string
+  segments?: number
+  size?: string
+  duration?: number
+  captions?: number
+  files: Array<{name: string; size: number; sha256: string; source: "export" | "timeline"}>
+  checks: Array<{key: "movie" | "timeline" | "subtitles" | "archive" | "review"
+    status: "passed" | "warning" | "failed"; detail: string}>
+}
+export const fileSize = (n: number) => n < 1024 ? n + " B" : n < 1024 ** 2
+  ? (n / 1024).toFixed(1) + " KiB" : (n / 1024 ** 2).toFixed(1) + " MiB"
 export type VideoCatalog = {
   models: Array<{
     id: string; label: string; preset: string; recommended: Resolution; resolutions: Resolution[]
@@ -37,6 +69,8 @@ export type VideoPlan = {
 }
 export type VideoUsage = { task_id?: string; actual_size?: string; completion_tokens?: number; usage_fen?: number | null }
 export type VideoTake = {
+  review?: MediaDecision
+  asset_clip_id?: string
   scene_index: number
   video_url: string
   duration: number
@@ -69,6 +103,7 @@ export type FrameChoice = ShotInputs & {
   advice: string
   continuity_gaps?: string[]
   reuse_first_url?: string
+  recovered_from?: string
 }
 export type ShotDesign = FrameChoice & {
   elements: string[]
@@ -112,8 +147,12 @@ export type Settings = {
   video_overrides?: Record<number, VideoChoice>
 }
 export type Plan = {
+  goal?: Goal | null
+  goal_limits?: Limits
   revision: number
   resume_id?: string
+  resume_scenes?: number[] | null
+  resume_nodes?: string[] | null
   source_assets?: string[]
   settings: Settings
   nodes: string[]
@@ -140,7 +179,27 @@ export type Plan = {
   export_mode?: "mock" | AudioMode
   changes?: Array<{ scene_index: number; field: string; value: string }>
 }
+export type SuppliedInputs = { generate_ref_images?: number[]; video_generation?: number[] }
 export type Preview = {
+  trial_available?: boolean
+  trial_can_fill?: boolean
+  trial_additions?: Record<string, number[]>
+  trial_reason?: string
+  missing_inputs?: Record<string, string[]>
+  supplied?: SuppliedInputs
+  after_pause?: Record<string, number[]>
+  held?: Record<string, number[]>
+  delivery?: Delivery
+  return_to?: string
+  mix?: Mix | null
+  retry_revision?: number
+  retry_voice?: {scene_index:number; text:string; available_seconds:number; required_seconds?:number
+    suggested_length?:number; suggestion?:string} | null
+  replaces_run?: {label: string; pending: string[]}
+  feedback_revision?: number
+  timeline_warning?: string
+  goal?: GoalView | null
+  budgets?: Budgets
   video_plan?: VideoPlan
   frame_plan?: Record<number, FrameChoice>
   binding_plan?: ShotInputs[]
@@ -165,6 +224,8 @@ export type Shot = {
   title: string
   duration: number
   description: string
+  caption?: string
+  dialogue_or_voiceover?: string
   element_ids?: string[] | null
   first_frame_intent?: string
   last_frame_intent?: string
@@ -201,6 +262,9 @@ export type AssetRequirement = {
   conflicts: number[]
 }
 export type AssetClip = VideoUsage & {
+  clip_id?: string
+  source?: "local"
+  size?: string
   resolution?: Resolution
   video_choice?: VideoChoice | null
   estimate?: VideoQuote
@@ -215,8 +279,20 @@ export type AssetClip = VideoUsage & {
   mute: boolean
   references: string[]
 }
+export type ImportCandidates = (files: File[], cardIds: string[], match?: "missing" | "issues") => void
+export type AssemblyItem = {
+  clip_id: string; offset: number; duration: number; transition: "cut" | "fade"
+  title: string; caption: string; narration: string
+}
+export type AssemblyDraft = {
+  request: {revision: number; items: AssemblyItem[]; audio_mode: AudioMode; instruction: string}
+  delivery?: Delivery
+  settings: Settings; shots: Shot[]; clips: VideoTake[]; cuts: Cut[]
+  duration: number; receipt: string; notes: string[]; issues: string[]
+}
 export type ClipPreview = AssetClip & {
   revision: number
+  task_budget?: Budgets["goal"]
   models_revision: string
   errors: string[]
   confirmation: string
@@ -245,6 +321,7 @@ export type ModelCall = {
   failed?: boolean
 }
 export type StepLog = {
+  provenance?: Provenance
   model?: string
   calls?: ModelCall[]
   recovered_image?: string
@@ -268,16 +345,47 @@ export type Trace = {
   after: unknown
 }
 export type TextOrigin = "local" | "model" | "manual" | "mixed"
+export type VoiceTake = {
+  scene_index: number; audio_url: string; text: string; duration: number; review?: MediaDecision
+  version_id?: string; version_number?: number; source?: "recording" | "audition"
+  recording_name?: string; recording_duration?: number
+  wav_frames?: number
+}
 export type Project = {
+  director_task?: DirectorTask
+  auto_delivery?: AutoDelivery | null
+  retry_targets?: Array<{node: string; scope: number[]; revision: number}>
+  edit_decision?: {id: string; cuts: Cut[]; mix?: Mix | null}
+  selections?: SavedSelection[]
+  voice_approvals?: Record<string, MediaDecision>
+  voice_versions?: VoiceTake[]
+  recovered_frames?: Array<{scene_index: number; keys: string[]; operation: string; tail_only?: boolean}>
+  reviews?: Array<MediaDecision & {target: string; scene_index: number}>
   origins?: Record<string, TextOrigin>
   element_catalog?: ElementItem[]
   shot_design?: ShotDesign[]
   memory: string[]
+  memory_context?: Record<string, {scene_indexes: number[]; revision: number; source: "user"; forbidden?: string[]}>
   review: {
     warnings: string[]
     total_warnings: number
     advice: string
     local_clips: number[]
+    unavailable_clips?: number[]
+    review_ranges?: Record<number, [number, number][]>
+    outdated_reviews?: number[]
+    stale_references?: number[]
+    repetition?: {
+      total: number; checked: number; skipped: number[]; seconds: number
+      items: Array<{position: number; scene_index: number; earlier: number[]; clip_in: number; end: number; seconds: number}>
+    }
+    narration_pending?: number[]
+    recording_limits?: Record<number, number>
+    voice_overruns?: number[]
+    pending_receipts?: number[]
+    missing_speech?: number[]
+    music_issue?: string
+    clip_matches?: Record<number, Array<{clip_id: string; reason: string; count: number}>>
     pending: string[]
   }
   assets: AssetCard[]
@@ -315,30 +423,164 @@ export type Project = {
     storyboard?: Shot[]
     generate_ref_images?: Array<{
       scene_index: number
+      review?: MediaDecision
       first_frame_url: string
       last_frame_url?: string
       generation_metadata?: { prompts?: Record<string, string>; asset_reference_count?: number }
     }>
     video_generation?: VideoTake[]
-    video_integration?: { video_key?: string; subtitle_key?: string; simulated: boolean; size?: string }
-    voiceover?: Array<{ scene_index: number; audio_url: string; text: string }>
-    subtitles?: Array<{ start: number; end: number; text: string }>
+    quality_check?: QualityCheck[]
+    video_integration?: { video_key?: string; subtitle_key?: string; simulated: boolean; size?: string
+      missing_shots?: number[]; mix?: Mix | null
+      sha256?: string; review?: MediaDecision; timeline_hash?: string; duration?: number; audio_mode?: string }
+    voiceover?: VoiceTake[]
+    subtitles?: Array<{ scene_index: number; start: number; end: number; text: string }>
   }
   logs: StepLog[]
   history: Array<{ role: string; content: string; calls?: ModelCall[] }>
   run: {
     id?: string
+    goal_id?: string
     status: string
     active: string[]
     detail: string
     pending: string[]
     remaining?: Record<string, number[]>
+    supplied?: SuppliedInputs
+    real_media?: boolean
     video_plan?: VideoPlan
     edited?: boolean
     plan: Plan
   } | null
 }
 export type Version = { revision: number; label: string; created: string }
+export type Limits = Partial<Record<"images" | "videos" | "video_fen" | "text_requests", number | null>>
+export type Budgets = Record<string, { limits: Limits; used: Required<Limits> & { unpriced?: number } }>
+export type Goal = {
+  deliverable: "steps" | "audition" | "manifest" | "mp4"
+  forbidden?: string[]; max_replans?: number; require_review?: boolean; require_frame_review?: boolean
+  require_voice_review?: boolean; allow_gaps?: boolean
+}
+export type GoalView = Goal & {
+  label: string; criteria: string[]; blockers: string[]
+  manifest_gaps?: number[]
+  scopes: Record<string, number[]>; reused: Record<string, number[]>; deferred: Record<string, number[]>
+}
+export type AutoDelivery = {
+  task_id: string; run_id: string; shots: number[]; steps: string[]; mode: AudioMode
+  resolution: "auto" | Resolution; enhance: boolean; review: boolean; voice_review: boolean
+  receipt: string; enabled: boolean; granted_at: number | null
+}
+export type RoundSelection = { task_id: string; revision: number; number: number }
+export type TaskRound = {
+  run_id: string; revision: number; scopes: Record<string, number[]>; reason?: string
+  auto_delivery_revision?: number; pause_after?: string; blockers?: string[]
+  deferred?: Record<string, number[]>
+  held?: Record<string, number[]>; after_pause?: Record<string, number[]>; reused?: Record<string, number[]>
+}
+export type DirectorTask = GoalView & {
+  rework?: {revision: number; note: string}
+  export_mode?: AudioMode
+  id: string; objective: string; start_revision: number; result_revision?: number
+  status: string; detail: string; replans: number; allowed_nodes: string[]; scene_indexes: number[]
+  attempts: TaskRound[]
+  local_runs?: Array<{run_id: string; status: string; nodes: string[]; scene_indexes: number[]; revision: number
+    detail: string; traces: Array<{node: string; revision: number}>}>
+  delegations: Array<{id: string; role: string; round: number; node: string; input_revision: number; status: string
+    scope: number[]; duration_ms?: number; revision?: number; detail?: string; resource: string; calls?: ModelCall[]}>
+  findings: Array<{node: string; revision: number; detail: string; action: string; scope?: number[]; resolved?: number}>
+  checks: Array<{node?: string; kind?: string; label: string; passed: boolean; scope?: number[]; missing?: number[]}>
+}
+export type Operation = {
+  id: string; kind: string; step: string; scene: number; units: number; sent: number; status: string
+  partial_first?: string
+  external_id?: string; actual?: number | null; estimate?: number | null; note?: string
+  request_digest: string; saved: number; created: number; job: string; goal: string
+}
+export type UsageReport = {budgets: Budgets; operations: Operation[]; queue: Array<{resource: string; running: number}>}
+export type MediaDecision = {
+  verdict: "approved" | "rejected" | "clear"; note: string; revision: number; sha256?: string
+  content_seconds?: number
+  ranges?: [number, number][]
+}
+export type QualityCheck = {
+  scene_index: number; visual_check: string; file_status?: string; warnings?: string[]; checks: string[]
+  samples?: number[]; ranges?: [number, number][]; size?: string; source_duration?: number; version_id?: string
+}
+export type Cut = {scene_index: number; version_id: string; clip_in: number; duration: number; transition: "cut" | "fade"; muted: boolean}
+export type Mix = {source: number; narration: number; music: number; duck: boolean}
+export type Delivery = {
+  deliverable: "manifest" | "mp4"; audio: "auto" | "narration" | "source"; resolution: "auto" | Resolution
+  require_review: boolean; require_voice_review: boolean; limits: Limits; instruction: string
+}
+export function deliveryLabel(request: Delivery) {
+  if (request.deliverable === "manifest") return "剪辑清单"
+  return [request.resolution === "auto" ? "本地 MP4" : request.resolution + " MP4",
+    request.require_review && "人工审片", request.require_voice_review ? "旁白试听定版" :
+    request.audio === "auto" ? "沿用声音设置" : audioLabels[request.audio]].filter(Boolean).join(" · ")
+}
+export type EditProposal = {
+  revision: number; instruction: string; cuts: Cut[]; mix: Mix | null; simulated: boolean; manifest: boolean
+  delivery?: Delivery
+  mix_changes?: {before: Mix; muted: number[]; unmuted: number[]}
+  relink_receipt?: string
+  relinks?: Array<{position: number; scene_index: number; previous_version: number; version: number;
+    previous_in: number; clip_in: number; end: number}>
+  separation?: {
+    seconds: number; review_again: number[]; receipt: string
+    changes: Array<{position: number; scene_index: number; previous_in: number; clip_in: number; end: number}>
+  }
+  timing?: {original: number; target: number; minimum: number; protected_voices: number[]; reading_warnings: number[]}
+  voice_fit?: {
+    original: number; target: number; keep_duration: boolean; review_again: number[]; receipt: string
+    changes: {position: number; scene_index: number; previous: number; duration: number}[]
+  }
+}
+export type SavedSelection = {
+  id: string; name: string; output: "script" | "clip"; card_ids: string[]; action: string; duration: number
+  video_choice?: VideoChoice | null; cards: Array<{name: string; version: number; references: Array<{key:string;view:string}>}>
+}
+export type Adoption = {
+  revision: number; clip_id: string; scene_index: number; offset: number; source: string; previous?: number
+  delivery?: Delivery
+  previous_url?: string; video_url: string; source_duration: number; size: string; end: number; receipt: string
+  materials: Array<{name:string;version:number}>; invalidated: Record<string, number[]>
+  edit_affected?: boolean; edit_issue?: string; sync_receipt?: string
+  edit_changes?: Array<{position: number; previous_in: number; clip_in: number; end: number}>
+}
+export type ClipMatchRequest = {
+  revision: number
+  scene_indexes: number[]
+  target: "missing" | "rejected" | "failed" | "issues"
+  offset: number
+  overrides: Array<{scene_index: number; offset: number; clip_id?: string | null}>
+}
+export type ClipMatches = {
+  revision: number
+  delivery?: Delivery
+  target?: ClipMatchRequest["target"]
+  request?: ClipMatchRequest
+  adjustable?: number[]
+  items: Array<Adoption & {reason: string; matched: number; cuts: Cut[]; issue?: string}>
+  skipped: Array<{scene_index: number; reason: string}>
+}
+export type Provenance = {inputs: string; templates: Record<string, string>; files: Record<string, string | null>; models_revision: string}
+export type TrialReference = {
+  input_revision: number; revision: number; detail: string; output: unknown
+  comparison: "same" | "changed" | "records" | "failed" | "unavailable"
+  notes?: string[]
+}
+export type PlanTrial = {
+  revision: number; settings: Settings; passed: boolean; instruction: string; blockers: string[]
+  historical?: {round: number; start_revision: number; task_id: string; omitted: Record<string, number[]>}
+  run_errors: string[]; added: Record<string, number[]>
+  reused: Record<string, number[]>; held: Record<string, number[]>; after_pause: Record<string, number[]>
+  deferred: Record<string, number[]>
+  steps: Array<{node: string; agent: string; scope: number[]; status: "success" | "failed" | "blocked"
+    inputs: unknown; output?: unknown; detail: string; duration_ms?: number; reference?: TrialReference}>
+}
+export type Trial = {id: string; revision: number; output: unknown; detail: string; duration_ms: number; blockers: string[]
+  notes: string[]; input_revision: number; provenance: Provenance}
 export type Catalog = {
   video?: VideoCatalog
   supports_shot_design?: boolean
@@ -352,6 +594,7 @@ export type Catalog = {
 }
 
 export async function call<T>(path: string, body?: unknown, confirmation?: string, modelsRevision?: string): Promise<T> {
+  const multipart = body instanceof FormData
   const response = await fetch(
     apiBase + path,
     body === undefined
@@ -359,11 +602,11 @@ export async function call<T>(path: string, body?: unknown, confirmation?: strin
       : {
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
+            ...(!multipart && { "Content-Type": "application/json" }),
             ...(confirmation ? { "X-Studio-Confirm": confirmation } : {}),
             ...(modelsRevision ? { "X-Studio-Models": modelsRevision } : {}),
           },
-          body: JSON.stringify(body),
+          body: multipart ? body : JSON.stringify(body),
         }
   )
   const data = await response.json().catch(() => null)
@@ -377,10 +620,12 @@ export async function call<T>(path: string, body?: unknown, confirmation?: strin
   return data
 }
 
-export function upstream(steps: Step[], id: string): string[] {
+export function upstream(steps: Step[], id: string, blocked: string[] = []): string[] {
   const deps = new Set([id])
   for (const step of steps.slice().reverse()) {
-    if (deps.has(step.id)) step.deps.forEach((parent) => deps.add(parent))
+    if (deps.has(step.id)) step.deps.forEach((parent) => {
+      if (!blocked.includes(parent)) deps.add(parent)
+    })
   }
   return steps.filter((step) => deps.has(step.id)).map((step) => step.id)
 }

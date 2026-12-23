@@ -155,6 +155,10 @@ class ModelRack:
         self.vault = vault
         self.lock = RLock()
         self.revision = uuid4().hex
+        if os.environ.get("STUDIO_SHARED_SIGNING_KEY"):
+            if os.environ.get("STUDIO_LOCAL_SESSION"):
+                raise ValueError("多进程模式请使用环境配置，不能同时开启本机密钥管理")
+            self.revision = os.getenv("STUDIO_CONFIG_REVISION", "shared-v1")
         self.active: ActiveModels | None = None
         self.sampling = False
         self.in_use = 0

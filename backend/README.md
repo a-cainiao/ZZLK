@@ -23,7 +23,7 @@ $env:REDIS_ENABLED = "false"
 python -m uvicorn main:app --app-dir backend/src --host 127.0.0.1 --port 5000
 ```
 
-前端通过 Vite 将 `/api/studio` 转发到后端的 `/studio`。分开启动、Linux 环境和本机设置的差异见[分别启动前后端](../docs/导演工作台.md#分别启动前后端)。工作台请使用单进程后端。
+前端通过 Vite 将 `/api/studio` 转发到后端的 `/studio`。使用本机密钥管理时请用单进程后端。分开启动、Linux 环境和本机设置的差异见[分别启动前后端](../docs/导演工作台.md#分别启动前后端)。Linux 部署可选[同机多进程](../docs/导演任务与交付.md#同机多进程)。
 
 ## 工作台 API
 
@@ -33,7 +33,9 @@ python -m uvicorn main:app --app-dir backend/src --host 127.0.0.1 --port 5000
 | --- | --- |
 | `POST /chat`、`POST /preview` | 让导演规划，或直接预览指定步骤、镜头和预估用量 |
 | `POST /run`、`POST /pause` | 执行计划或请求在步骤之间暂停 |
-| `POST /resume-preview`、`POST /resume` | 预览剩余步骤，或直接继续无需确认的任务 |
+| `POST /resume-preview`、`POST /resume` | 预览剩余步骤，或直接继续无需确认的任务。可传 `through: "next"` 或具体节点 ID 作为停点，`scene_indexes: [2]` 仅继续第 2 镜，`nodes: ["voiceover", "subtitles"]` 仅继续声音和字幕 |
+| `POST /auto-delivery` | 用当前项目的 `revision`、`auto_delivery.receipt` 与布尔值 `enabled`，确认或取消[一次本地自动交付](../docs/导演任务与交付.md#素材齐备后自动交付一版) |
+| `POST /files/check`、`POST /files/restore` | 检查当前项目引用的文件及摘要，使用原件或同一备份包[补回所选文件](../docs/导演任务与交付.md#文件丢失时) |
 | `GET /trace/{revision}`、`GET /versions/{version}` | 查看步骤记录或项目快照 |
 | `POST /restore/{version}` | 恢复到指定版本 |
 
@@ -62,12 +64,13 @@ project = post(base, {
                  "scene_count": 3, "ratio": "16:9", "audio_mode": "music"},
 })
 url = f"{base}/{project['id']}"
-preview = post(url + "/preview", {
+plan = {
     "revision": project["revision"],
     "settings": project["settings"],
     "nodes": ["brief", "outline_gen", "story_gen", "key_elements", "storyboard"],
     "use_llm": False, "real_images": False, "real_video": False,
-})
+}
+preview = post(url + "/preview", plan)
 if preview["errors"] or preview["images"] or preview["videos"]:
     raise RuntimeError(preview["errors"] or "请检查执行范围")
 
@@ -88,6 +91,26 @@ for shot in state["outputs"]["storyboard"]:
 ```
 
 在已有项目上调试时，先读取最新项目，提交它的 `revision` 和 `settings`。单步用 `nodes: ["storyboard"]`，限定镜头可加 `scene_indexes: [2]`。上游结果必须有效，首次分镜设计会创建全片清单。需要全部步骤时，按 `GET /studio` 返回的 `steps` 取出所有 `id` 作为 `nodes`。
+
+对话调试时，`POST /chat` 的 `message` 可以用画布编号。比如「运行到第 11 步，在第 5 步后暂停」按图依赖返回七个步骤，`pause_after` 为 `storyboard`。说「第 2 镜只调试第 10、11 步」只运行指定镜头的声音和字幕。上下游缺口会出现在预览 `errors` 中。使用同一计划继续时，请先读取最新版本，调用 `/resume-preview` 重新核对范围。详见[按编号调试](../docs/导演任务与交付.md#从画布定位问题)。
+
+### 导演跟进与验收
+
+在同一份计划上添加 `goal` 和 `goal_limits`，或在项目的 `POST /chat` 用对话获取预览。把下面的片段插到五步示例的 `preview = post(...)` 之前，只执行指定步骤，禁用付费工具。
+
+```python
+plan.update(
+    goal={"deliverable": "steps", "forbidden": ["generate_ref_images", "video_generation"], "max_replans": 2},
+    goal_limits={"images": 0, "videos": 0, "text_requests": 0},
+    use_llm=False,
+)
+```
+
+项目的 `director_task` 显示跨轮次的状态、验收条件与委派记录。用 `run.status` 判断单次调度是否结束，`director_task.status` 判断目标是否已达成。具体交付类型可选 `steps`、`audition`、`manifest`、`mp4`。只有 `mp4` 支持 `require_review`，且需要指定真实的本地导出模式。缺片时可执行独立步骤，待输入后再提交 `/resume-preview` 返回的新计划。更多接口见[工程包与接口](../docs/导演任务与交付.md#工程包与接口)。
+
+对话请求预演时返回 `rehearsal`。前端只读取已有分镜和媒体。若选片、换片或剪辑草稿中有 `delivery`，先确认采用，取保存后的项目版本，再用 `{"revision": 新版本号, "delivery": 原交付要求}` 调用 `POST /delivery-preview`。此接口重新计算本地范围，兼容时恢复原 MP4 任务。脚本需核对返回值中的 `replaces_run`、`goal.blockers`、`errors` 和 `scopes` 再决定是否执行。详见[选片或剪辑后接着交付](../docs/导演任务与交付.md#选片或剪辑后接着交付)。
+
+需要在 08 之前确认参考图时设置 `goal.require_frame_review=true`。08 被延后时 `goal.deferred.video_generation` 列明镜号，本轮视频预占为零。实际导出时可用 `goal.require_review=true` 等待逐镜人工审片。旁白模式可同时设置 `goal.require_voice_review=true` 和 `local_speech=true`，仅实际剪辑所用的有声镜头需确认。成片退回后保持原任务，`director_task.rework` 记录意见，`/chat` 对「按退回意见修改」只返回修改预览或剪辑草稿。
 
 ### 迁移旧脚本
 
@@ -126,7 +149,7 @@ python backend/src/main.py -m flow -i "制作一支城市宣传片"
 
 ## 环境配置
 
-上面的模拟启动命令会在当前终端禁用 `.env` 加载。切换到环境配置时，请打开新终端，按需将 [.env.example](../.env.example) 中的变量写入仓库根目录的私有 `.env`。模板包含 MySQL、OSS 和 Redis 的示例值。仅使用本机存储时，设置 `STORAGE_PROVIDER=local`、`OBJECT_STORAGE_PROVIDER=local` 和 `REDIS_ENABLED=false`。不要提交密钥或把密钥写入项目、提示词和请求示例。
+上面的模拟启动命令会在当前终端禁用 `.env` 加载。切换到环境配置时，请打开新终端，按需将 [.env.example](../.env.example) 中的变量写入仓库根目录的私有 `.env`。模板默认使用本机存储，关闭 Redis、真实文本和媒体生成。按需配置 MySQL、OSS 或 Redis。不要提交密钥或把密钥写入项目、提示词和请求示例。
 
 | 功能 | 配置 |
 | --- | --- |

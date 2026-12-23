@@ -1,0 +1,30 @@
+.project-files .file-summary {
+  color: #136657;
+  background: #e4f5f0;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.project-files .file-summary strong { margin-right: auto }
+.project-files .file-summary[data-warning="true"] { color: #894711; background: #fff0d8 }
+.project-files .file-success { color: #136657 }
+.project-files label:focus-within { outline: 2px solid var(--accent-studio); outline-offset: 1px }
+.project-files label:has(:disabled) { opacity: .55; cursor: not-allowed }
+.file-issues { max-height: 31dvh; overflow: auto; scrollbar-width: thin }
+.file-issues > div {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+  background: #fff;
+  border: 1px solid var(--vs-line);
+  padding: 10px;
+  border-radius: 8px;
+}
+.file-issues > div + div { margin-top: 6px }
+.file-issues code { font-size: 12px }
+.file-confirm { padding-top: 8px; border-top: 1px solid var(--vs-line) }
+.vs-history > div > div:first-of-type { min-width: 0; overflow-wrap: anywhere }
+@media (max-width: 540px) {
+  .project-files .file-summary span { flex-basis: 100% }
+  .project-files .vs-secondary { padding: 7px 9px }
+}

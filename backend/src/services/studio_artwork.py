@@ -11,7 +11,7 @@ from services.llm import render_prompt
 from services.media import get_media_service
 from services.media_policy import media_session
 from services.shot_design import FIRST
-from services.studio_assets import CardID, IMAGE_KEY, reference_path
+from services.studio_assets import CardID, IMAGE_KEY, read_reference, reference_path
 from services.studio_generation import image_model, media_capabilities, sign_preview
 from services.studio_models import rack
 
@@ -124,8 +124,10 @@ def prepare_artwork(state: dict, request: ArtworkRequest, root: Path) -> Artwork
     if len(inputs) > limit:
         raise ValueError(f"当前图片模型最多接收 {limit} 张输入图，已选 {len(inputs)} 张。请减少生图参考或取消沿用原图。")
     for i, entry in enumerate(inputs, 1):
-        if not reference_path(root, state["id"], entry.key).is_file():
-            raise ValueError(f"输入图片 {i} 已缺失，请重新上传或移除后再预览")
+        try:
+            read_reference(root, state["id"], entry.key)
+        except ValueError as exc:
+            raise ValueError(f"输入图片 {i} · {exc}") from exc
     ratio = "16:9" if turnaround else settings["ratio"]
     prompt = render_prompt(template.user, {
         "name": card["name"], "description": card["description"],

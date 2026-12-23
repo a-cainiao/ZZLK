@@ -32,6 +32,7 @@ import {
   Link2,
   ListTree,
   LoaderCircle,
+  LockKeyhole,
   Maximize,
   Minus,
   Plus,
@@ -46,7 +47,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import "@xyflow/react/dist/style.css"
-import type { ShotDesign, TextOrigin } from "./client"
+import type { Project, TextOrigin } from "./client"
 import "./canvas.css"
 
 export type Step = {
@@ -62,6 +63,7 @@ export type Step = {
 
 type CanvasProps = {
   projectId: string
+  project: Project
   definition: Step[]
   selected: string[]
   focus: string
@@ -120,9 +122,10 @@ export function StepStatus({ status = "idle", origin }: { status?: string; origi
   )
 }
 
-type StepNode = Node<{ step: Step; index: number; status: string; focused: boolean; origin?: TextOrigin }, "step">
+type StepNode = Node<{ step: Step; index: number; status: string; focused: boolean; origin?: TextOrigin
+  locked: number[]; hint: string; waiting: boolean }, "step">
 const sides = Object.values(Position)
-function StepCard({ data: { step, index, status, focused, origin }, selected }: NodeProps<StepNode>) {
+function StepCard({ data: { step, index, status, focused, origin, locked, hint, waiting }, selected }: NodeProps<StepNode>) {
   return (
     <>
       {sides.map((side) => (
@@ -136,19 +139,22 @@ function StepCard({ data: { step, index, status, focused, origin }, selected }: 
         className="studio-step"
         data-focus={focused}
         data-state={status}
-        title={step.description}
+        title={[step.description, hint, locked.length ? "锁定第 " + locked.join("、") + " 镜" : ""].filter(Boolean).join("\n")}
         aria-pressed={selected}
       >
         <StepIcon step={step} />
         <span className="studio-step-body">
           <strong>{step.label}</strong>
           <span>
-            {step.summary ?? step.agent}
+            {hint ? <em className="studio-step-plan" data-waiting={waiting}>{hint}</em> : step.summary ?? step.agent}
             <i />
             <StepStatus status={status} origin={origin} />
           </span>
         </span>
-        <span className="studio-step-index">{String(index + 1).padStart(2, "0")}</span>
+        <span className="studio-step-index">
+          {!!locked.length && <LockKeyhole size={10} aria-label={"已锁定 " + locked.length + " 镜"} />}
+          {String(index + 1).padStart(2, "0")}
+        </span>
       </button>
     </>
   )
@@ -245,7 +251,7 @@ export function CanvasTools({ count, reset }: { count: number; reset: () => void
   )
 }
 
-export function Canvas({ projectId, definition, selected, focus, status, origins, onPick, onSelect }: CanvasProps) {
+export function Canvas({ projectId, project, definition, selected, focus, status, origins, onPick, onSelect }: CanvasProps) {
   const storageKey = "studio.layout." + projectId
   const [positions, setPositions] = useState<Record<string, XYPosition>>(() => {
     try {
@@ -267,6 +273,12 @@ export function Canvas({ projectId, definition, selected, focus, status, origins
   let extra = 0
   const nodes: StepNode[] = definition.map((step, index) => {
     const [col, row] = layout[step.id] ?? [extra % 3, 5 + Math.floor(extra++ / 3)]
+    const task = project.director_task
+    const pending = project.run?.pending.includes(step.id)
+    const waiting = !!(pending && task?.deferred[step.id]?.length && task.status === "waiting_input")
+    const reused = task?.reused[step.id]?.length
+    const hint = status[step.id] === "running" ? "" : waiting ? "待补齐" : pending ? "待执行" :
+      reused && task?.status !== "stale" && !task?.scopes[step.id]?.length ? "已复用" : ""
     return {
       id: step.id,
       type: "step",
@@ -275,7 +287,8 @@ export function Canvas({ projectId, definition, selected, focus, status, origins
       measured: { width, height },
       position: positions[step.id] ?? { x: col * (width + 44), y: row * (height + 36) },
       selected: selected.includes(step.id),
-      data: { step, index, status: status[step.id] ?? "idle", focused: focus === step.id, origin: origins[step.id] },
+      data: { step, index, status: status[step.id] ?? "idle", focused: focus === step.id, origin: origins[step.id],
+        locked: project.locks[step.id] || [], hint, waiting },
     }
   })
   return (
@@ -332,12 +345,48 @@ export function Canvas({ projectId, definition, selected, focus, status, origins
 
 type ShotStripProps = {
   scenes: Array<{ scene_index: number; title: string; duration: number; description: string }>
-  designs?: ShotDesign[]
+  project: Project
   selected: number[]
   onChange: (ids: number[]) => void
 }
 
-export function ShotStrip({ scenes, designs, selected, onChange }: ShotStripProps) {
+const filters = {
+  all: "全部分镜", missing: "缺原片", candidate: "有候选", review: "待审片", rejected: "已退回",
+  failed: "文件异常", receipt: "待核对费用", locked: "已锁定", delivery: "剪辑用镜",
+}
+type Filter = keyof typeof filters
+
+function shotFlags(p: Project, i: number) {
+  const { outputs, valid, review } = p
+  const clip = outputs.video_generation?.find(r => r.scene_index === i && valid.video_generation?.includes(i))
+  const available = review.local_clips.includes(i)
+  const changed = review.outdated_reviews?.includes(i)
+  const pending = review.pending_receipts?.includes(i)
+  const cut = p.edit_decision?.cuts.some(r => r.scene_index === i) ?? true
+  const failed = review.unavailable_clips?.includes(i) || (valid.quality_check?.includes(i) &&
+    outputs.quality_check?.some(r => r.scene_index === i && r.file_status === "failed"))
+  const returned = [clip,
+    outputs.generate_ref_images?.find(r => r.scene_index === i && valid.generate_ref_images?.includes(i)),
+    outputs.voiceover?.find(r => r.scene_index === i && valid.voiceover?.includes(i)),
+  ].some(row => row?.review?.verdict === "rejected")
+  const flags = {
+    all: true, missing: !available, candidate: !!review.clip_matches?.[i]?.length,
+    review: available && (!clip?.review || !!changed) && !failed, rejected: returned, failed: failed || review.missing_speech?.includes(i),
+    receipt: pending, locked: Object.values(p.locks).some(ids => ids.includes(i)), delivery: cut,
+  }
+  const label = pending ? "待核对费用" : flags.failed ? "文件异常" : returned ? "已退回" :
+    !cut ? "未入剪辑" : changed ? "待重审" : available ? clip?.review?.verdict === "approved" ? "审片通过" : "待审片" :
+    flags.candidate ? "有候选" : p.director_task?.deliverable === "mp4" ? "缺原片" : ""
+  return { flags, label }
+}
+
+export function ShotStrip({ scenes, project, selected, onChange }: ShotStripProps) {
+  const [filter, show] = useState<Filter>("all")
+  const designs = project.shot_design
+  const rows = scenes.map(shot => ({...shot, ...shotFlags(project, shot.scene_index)}))
+  const visible = rows.filter(row => row.flags[filter])
+  const filtered = filter !== "all"
+  const hidden = selected.filter(i => !visible.some(row => row.scene_index === i))
   const count = designs?.reduce((sum, d) => sum + (!selected.length || selected.includes(d.scene_index) ? d.count : 0), 0)
   return (
     <section className="studio-shots" aria-label="分镜范围">
@@ -348,20 +397,28 @@ export function ShotStrip({ scenes, designs, selected, onChange }: ShotStripProp
         </strong>
         {scenes.length > 0 && (
           <>
-            <span>
-              {selected.length ? `已选 ${selected.length} / ${scenes.length} 镜` : `共 ${scenes.length} 镜`}
+            <span aria-live="polite">
+              {selected.length ? `已选 ${selected.length} / ${scenes.length} 镜` : `范围 · 全部 ${scenes.length} 镜`}
+              {!!hidden.length && <b className="studio-hidden-shots">含 {hidden.length} 镜未显示</b>}
             </span>
-            <span>
+            <span className="studio-shot-duration">
               {scenes
                 .filter((s) => !selected.length || selected.includes(s.scene_index))
                 .reduce((sum, s) => sum + s.duration, 0)}{" "}
               秒
             </span>
-            {!!count && <span title="按当前设置计算，未扣除已有图片">参考帧 {count} 张</span>}
+            {!!count && <span className="studio-shot-frames" title="按当前设置计算，未扣除已有图片">参考帧 {count} 张</span>}
             <span className="studio-shots-hint">
               <SquareDashedMousePointer size={13} />
               点击多选
             </span>
+            <select aria-label="筛选分镜" value={filter} title="仅筛选显示，点击下方按钮可替换调试范围"
+              onChange={e => show(e.target.value as Filter)}>
+              {(Object.keys(filters) as Filter[]).map(key => {
+                const n = rows.filter(row => row.flags[key]).length
+                return <option key={key} value={key} disabled={!n && key !== filter}>{filters[key]} · {n}</option>
+              })}
+            </select>
           </>
         )}
       </header>
@@ -371,11 +428,16 @@ export function ShotStrip({ scenes, designs, selected, onChange }: ShotStripProp
           完成分镜设计后，可在这里选择要调试的镜头。
         </p>
       ) : (
-        <div className="studio-shot-list">
-          <button type="button" aria-pressed={!selected.length} onClick={() => onChange([])}>
+        <div className="studio-shot-list" key={filter}>
+          {filtered ? <button type="button" className="studio-select-filtered" disabled={!visible.length}
+            title="用当前筛选结果替换调试范围，并显示所有分镜"
+            onClick={() => { if (visible.length) { onChange(visible.map(row => row.scene_index)); show("all") } }}>
+            仅选这 {visible.length} 镜
+          </button> : <button type="button" aria-pressed={!selected.length} onClick={() => onChange([])}>
             全部
-          </button>
-          {scenes.map(({ scene_index: id, title, description, duration }) => {
+          </button>}
+          {!visible.length && <span>没有符合条件的镜头，调试范围未改变。</span>}
+          {visible.map(({ scene_index: id, title, description, duration, flags, label }) => {
             const checked = selected.includes(id)
             const design = designs?.find((row) => row.scene_index === id)
             return (
@@ -383,7 +445,7 @@ export function ShotStrip({ scenes, designs, selected, onChange }: ShotStripProp
                 type="button"
                 key={id}
                 aria-pressed={checked}
-                title={description}
+                title={[description, label, flags.locked ? "有锁定结果" : ""].filter(Boolean).join("\n")}
                 onClick={() =>
                   onChange(checked ? selected.filter((n) => n !== id) : [...selected, id].sort((a, b) => a - b))
                 }
@@ -391,9 +453,11 @@ export function ShotStrip({ scenes, designs, selected, onChange }: ShotStripProp
                 <span>
                   {String(id).padStart(2, "0")}
                   {checked && <Check size={12} />}
+                  {flags.locked && <LockKeyhole size={10} aria-label="有锁定结果" />}
                 </span>
                 <strong>{title || description || "镜头 " + id}</strong>
-                <small>{duration}s{design && (design.count === 2 ? " · 首尾帧" : " · 仅首帧")}</small>
+                <small data-warning={!!(flags.receipt || flags.failed || flags.rejected)}>{duration}s
+                  {label ? " · " + label : design && (design.count === 2 ? " · 首尾帧" : " · 仅首帧")}</small>
               </button>
             )
           })}

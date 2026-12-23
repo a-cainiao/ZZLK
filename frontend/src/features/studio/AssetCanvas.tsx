@@ -3,8 +3,9 @@ import { Background, Handle, MarkerType, Position, ReactFlow, type Edge, type No
 import { Clapperboard, FilePenLine, Plus, X } from "lucide-react"
 import { AssetName, cardMatches } from "./AssetList"
 import { AssetClipPanel } from "./AssetClipPanel"
+import { Selections } from "./MaterialChoices"
 import { CanvasTools } from "./Canvas"
-import { call, type AssetCard, type Project, type VideoCatalog, type VideoChoice } from "./client"
+import { call, type AssetCard, type ImportCandidates, type Project, type VideoCatalog, type VideoChoice } from "./client"
 import "./asset-canvas.css"
 
 const outputs = { script: "生成剧本", clip: "直接视频" }
@@ -106,11 +107,14 @@ type Props = {
   video?: VideoCatalog
   useLLM: boolean
   update: (project: Project) => void
+  onImport: ImportCandidates
+  match: () => void
   library: () => void
   write: (ids: string[], instruction: string) => void
 }
 
-export function AssetCanvas({ project, add, request, disabled, modelsRevision, video, useLLM, update, library, write }: Props) {
+export function AssetCanvas({ project, add, request, disabled, modelsRevision, video, useLLM, update, library, write,
+  onImport, match: matchClips }: Props) {
   const storage = "studio.materials." + project.id
   const available = project.assets.filter((c) => c.locked)
   const [board, set] = useState(() => {
@@ -302,6 +306,20 @@ export function AssetCanvas({ project, add, request, disabled, modelsRevision, v
         </div>
         {action.length > 1600 && <small role="alert">创作内容请精简到 1600 字以内。</small>}
         {warning && <small role="status">{warning}</small>}
+        <Selections project={project} disabled={disabled || matching} update={update} blocked={blocked}
+          current={{card_ids: linked, action, output: selected, duration, video_choice: clipChoice}}
+          load={s => {
+            const next = connectMatches(board, s.card_ids, s.output)
+            if (next[s.output].length !== s.card_ids.length) {
+              alert("画布最多 16 项，请移除未使用的素材后再载入。")
+              return
+            }
+            set(next)
+            change({...texts, [s.output]: s.action})
+            chooseDuration(s.duration)
+            setClipChoice(s.video_choice ?? null)
+            alert("")
+          }}/>
         {selected === "script" ? <>
           <small>{useLLM ? "真实文本 · 可能计费" : "本地样稿"} · 仅向编剧提供素材文字。重写策划、大纲和剧本，原有下游结果将待更新。项目参数保留。</small>
           <button className="vs-primary" disabled={blocked} onClick={() => write(linked, action.trim())}>
@@ -309,8 +327,9 @@ export function AssetCanvas({ project, add, request, disabled, modelsRevision, v
           </button>
         </> :
           <AssetClipPanel project={project} modelsRevision={modelsRevision} ids={linked} action={action}
+            onImport={onImport} match={matchClips}
             catalog={video} choice={clipChoice} change={setClipChoice} budget={request?.video_budget_fen}
-            duration={duration} choose={chooseDuration} disabled={blocked} update={update} />}
+            duration={duration} choose={chooseDuration} disabled={disabled || matching} invalidSelection={blocked} update={update} />}
       </section>
     </div>
   )

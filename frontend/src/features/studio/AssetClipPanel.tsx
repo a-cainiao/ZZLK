@@ -1,8 +1,10 @@
 import { useState } from "react"
 import { Film, LoaderCircle } from "lucide-react"
-import { apiBase, call, referenceUrl, type ClipPreview, type Project, type VideoCatalog, type VideoChoice } from "./client"
+import { apiBase, call, referenceUrl, type ClipPreview, type ImportCandidates, type Project, type VideoCatalog, type VideoChoice } from "./client"
 import { VideoPicker, configuredChoice, displaySize, money } from "./VideoControls"
 import { ClipPlayer } from "./VideoTakes"
+import { CandidateImport, ClipAdoption } from "./MaterialChoices"
+import { AssetBudget } from "./AssetBudget"
 
 type Props = {
   project: Project
@@ -16,10 +18,14 @@ type Props = {
   duration: number
   choose: (duration: number) => void
   disabled: boolean
+  invalidSelection: boolean
   update: (state: Project) => void
+  onImport: ImportCandidates
+  match: () => void
 }
 
-export function AssetClipPanel({ project, modelsRevision, ids, action, duration, choose, disabled, update, catalog, choice, change, budget }: Props) {
+export function AssetClipPanel({ project, modelsRevision, ids, action, duration, choose, disabled, invalidSelection,
+  update, catalog, choice, change, budget, onImport, match }: Props) {
   const [pending, wait] = useState(false)
   const [error, fail] = useState("")
   const [estimate, show] = useState<ClipPreview>()
@@ -34,7 +40,7 @@ export function AssetClipPanel({ project, modelsRevision, ids, action, duration,
   const active = estimate && estimate.revision === data.revision && estimate.action === data.action &&
     estimate.duration === duration && estimate.models_revision === modelsRevision && matches(estimate) &&
     estimate.card_ids.join() === ids.join() ? estimate : null
-  const blocked = pending || disabled || !action.trim() || !ids.length
+  const blocked = pending || disabled || invalidSelection || !action.trim() || !ids.length
   async function request(pay: boolean) {
     if (blocked || (pay && !active?.confirmation)) return
     fail("")
@@ -79,6 +85,7 @@ export function AssetClipPanel({ project, modelsRevision, ids, action, duration,
         <small>{active.model}</small>
         {active.estimate && <div className="vc-heading"><strong>视频预估 {money(active.estimate.estimated_fen)}</strong>
           {active.budget_fen != null && <small>预算 {money(active.budget_fen)}</small>}</div>}
+        <AssetBudget kind="videos" budget={active.task_budget} armed={project.auto_delivery?.enabled}/>
         <div className="ac-thumbs">
           {active.references.map((key, i) =>
             <a key={key} href={referenceUrl(project.id, key)} target="_blank" rel="noreferrer">
@@ -97,15 +104,22 @@ export function AssetClipPanel({ project, modelsRevision, ids, action, duration,
       </section>}
       {error && <div className="vs-error" role="alert">{error}</div>}
       {job && <p role="status" className={job.status === "failed" ? "vs-error" : ""}>{job.detail}</p>}
+      <CandidateImport key={ids.join()} ids={ids} disabled={disabled || pending} ratio={project.settings.ratio} onImport={onImport}/>
+      {!!project.asset_clips?.length && (!project.outputs.storyboard || !!project.valid.storyboard?.length) &&
+        <button className="vs-secondary" disabled={disabled || pending} onClick={match}>
+          {project.outputs.storyboard ? "批量匹配候选短片" : "用候选短片建分镜"}
+        </button>}
       {!!project.asset_clips?.length &&
         <details open className="ac-clips"><summary>已保存短片 · {project.asset_clips.length}</summary>
           {[...project.asset_clips].reverse().map((clip, index) => {
             const url = apiBase + path + "/media/" + clip.video_url.replace("studio-clip://", "")
-            return <div key={index}>
+            return <div key={clip.clip_id || index}>
               <ClipPlayer key={url} project={project.id} label="素材短片" url={clip.video_url} uhd={clip.resolution === "4k"} />
-              <small>{clip.items.map((c) => c.name + " v" + c.version).join("、")} · {clip.duration} 秒</small>
-              <small>{clip.model} · {displaySize(clip.resolution)}{clip.estimate && " · 约 " + money(clip.usage_fen ?? clip.estimate.estimated_fen)}</small>
+              <small>候选 {project.asset_clips!.length - index} · {clip.items.map((c) => c.name + " v" + c.version).join("、") || "未标记素材"} · {+clip.duration.toFixed(3)} 秒</small>
+              {clip.source === "local" ? <small>本地导入 · {clip.size} · {clip.mute ? "无原声" : "有原声"}</small> :
+                <small>{clip.model} · {displaySize(clip.resolution)}{clip.estimate && " · 约 " + money(clip.usage_fen ?? clip.estimate.estimated_fen)}</small>}
               <p>{clip.action}</p><a href={url} download>下载短片</a>
+              {clip.clip_id && <ClipAdoption project={project} clipId={clip.clip_id} disabled={disabled || pending} update={update} />}
             </div>
           })}
         </details>}

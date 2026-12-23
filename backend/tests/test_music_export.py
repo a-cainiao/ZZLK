@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from services.local_edit import inspect_clip
+from services.local_edit import inspect_clip, render_local
 from services.project_media import export_cut, media_path, music_path, save_music
 
 PROJECT = "a" * 32
@@ -73,6 +73,38 @@ class OfflineMusicExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_music(self.root, PROJECT, data, suffix)
         self.assertEqual(list((self.root / "music" / PROJECT).iterdir()), [])
+
+    def test_fractional_cuts_stay_aligned_with_captions_and_source_sound(self):
+        # Twelve short cuts at 30 fps cannot each have an integral frame count.
+        # Check *every* visible boundary, not just the clipped end of the MP4.
+        white = self.root / "contrast.mp4"
+        ffmpeg("-f", "lavfi", "-i", "color=white:size=96x64:rate=30:duration=1",
+               "-c:v", "mpeg4", str(white))
+        sources = [self.clip, white] * 6
+        length = .217
+        cuts = [(.1, length)] * len(sources)
+        cues = [dict(start=n * length, end=(n + 1) * length, text=str(n)) for n in range(len(sources))]
+        for silent in (True, False):
+            with self.subTest(silent=silent):
+                target = self.root / f"studio-{silent}.mp4"
+                render_local(sources, target, cuts=cuts, subtitles=cues, silent=silent)
+                frames = ffmpeg("-i", str(target), "-map", "0:v:0", "-vf", "scale=1:1,format=gray",
+                                "-f", "rawvideo", "pipe:1")
+                transitions = [i for i in range(1, len(frames)) if (frames[i] > 128) != (frames[i-1] > 128)]
+                self.assertEqual(len(transitions), len(sources) - 1)
+                for n, frame in enumerate(transitions, 1):
+                    self.assertAlmostEqual(frame / 30, n * length, delta=1 / 60 + 1e-6)
+                self.assertAlmostEqual(len(frames) / 30, len(sources) * length, delta=1 / 30)
+                self.assertIn("00:00:02,387 --> 00:00:02,604", target.with_suffix(".srt").read_text("utf8"))
+                if not silent:
+                    pcm = array("h", ffmpeg("-i", str(target), "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                                           "-f", "s16le", "pipe:1"))
+                    if sys.byteorder != "little":
+                        pcm.byteswap()
+                    # Even shots carry a tone. The alternating shots have no audio.
+                    for n in range(len(cuts)):
+                        center = round((n + .5) * length * 8000)
+                        self.assertEqual(max(map(abs, pcm[center-160:center+160])) > 100, n % 2 == 0)
 
     def check_tone(self, video, expected, excluded):
         # Inspect the beginning and end, including samples beyond the first music loop.

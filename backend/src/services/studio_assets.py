@@ -93,6 +93,21 @@ def reference_path(root: Path, project: str, key: str) -> Path:
     return root / "references" / project / key
 
 
+def read_reference(root: Path, project: str, key: str) -> bytes:
+    """Read exactly the bytes addressed by the immutable studio image key."""
+    path = reference_path(root, project, key)
+    try:
+        if path.resolve() != root.resolve() / "references" / project / key or not path.is_file():
+            raise ValueError("项目参考图已缺失，请重新导入")
+        with path.open("rb") as source:
+            data = source.read(MAX_IMAGE_SIZE + 1)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("项目参考图不可读，请重新导入") from exc
+    if not data or len(data) > MAX_IMAGE_SIZE or hashlib.sha256(data).hexdigest() != path.stem:
+        raise ValueError("项目参考图校验值不符，请重新导入原图")
+    return data
+
+
 def save_image(root: Path, project: str, data: bytes) -> dict:
     if not data or len(data) > MAX_IMAGE_SIZE:
         raise ValueError("基准图不能为空或超过 12 MiB")
@@ -107,7 +122,10 @@ def save_image(root: Path, project: str, data: bytes) -> dict:
     key = hashlib.sha256(data).hexdigest() + "." + ext
     path = reference_path(root, project, key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
+    if path.resolve() != root.resolve() / "references" / project / key:
+        raise ValueError("无效的项目素材路径")
+    # An explicit upload of the original bytes can repair a damaged local copy.
+    if not path.exists() or path.stat().st_size != len(data) or path.read_bytes() != data:
         partial = path.parent / f"{uuid4().hex}.tmp"
         try:
             partial.write_bytes(data)

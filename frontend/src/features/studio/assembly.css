@@ -1,0 +1,32 @@
+.as-desk { line-height: 1.55; font-variant-numeric: tabular-nums }
+.as-steps, .as-steps b { display: flex; align-items: center; gap: 8px }
+.as-steps { flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; background: #f3f3ff; color: #4f46c0 }
+.as-steps b { flex: 1; min-width: max-content }
+.as-steps span + span::before { content: "→"; margin-right: 8px; color: #827cd5 }
+.as-next, .as-actions { justify-content: flex-end }
+.as-next { align-items: flex-end }
+.as-next .vs-field { max-width: 196px; margin-right: auto }
+.as-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr); gap: 20px }
+.as-left { align-content: start }
+.as-left .pr-match-list { max-height: 250px }
+.as-left .pr-match-list strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.as-sort { gap: 5px }
+.as-sort .vs-secondary { padding: 5px 8px; font-size: 12px; gap: 4px }
+.as-current { background: #f7f9fd; padding: 12px; border-radius: 12px; gap: 8px; align-content: start }
+.as-current video { width: 100%; height: min(22vh, 182px); border-radius: 8px; object-fit: contain; background: #182032 }
+.as-current .pr-row { font-size: 12px }
+.as-current .vc-player .pr-row { margin-top: 6px; justify-content: space-around }
+.as-desk .vs-field :is(input,select,textarea) { min-width: 0; padding: 7px }
+.as-desk .as-actions { border-top: 1px solid var(--vs-line); padding-top: 12px }
+.as-actions .vc-link { margin-right: auto }
+@media (max-width: 740px) {
+  .as-layout { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .as-left .pr-match-list { max-height: 125px }
+  .as-left { gap: 8px }
+  .as-sort .vs-secondary { flex: 1; padding: 6px 4px }
+  .as-desk .as-actions > button { flex: 1 0 auto; justify-content: center }
+  .as-desk .as-actions .vs-primary { flex-basis: 100% }
+  .as-heading .vs-secondary { font-size: 12px }
+  .as-steps b { flex-basis: 100% }
+  .as-current video { height: 150px }
+}

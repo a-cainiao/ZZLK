@@ -9,9 +9,11 @@ from uuid import uuid4
 from pydantic import TypeAdapter, ValidationError
 
 from agents.creative import critique
+from agents.shot_scope import scoped_memory
 from graphs.state import KeyElement, StoryboardScene
 from graphs.studio import BY_ID, DEPS, Plan
 from services.llm_types import LLMStructuredParseError
+from services.project_media import SPEECH_RATE, voice_capacities
 from services.studio_assets import identity_key
 from services.shot_design import PAIR, chosen_elements, element_catalog
 from services.studio_models import text_profile
@@ -68,15 +70,35 @@ def tool_context(key, inputs, ids):
                     selected["_neighbors"] = _neighbors(value, ids)
                 value = [row for row in value if row["scene_index"] in ids]
         selected[source] = value
-    if key in ("video_integration", "generate_ref_images", "video_generation", "voiceover") and "_project" in inputs:
+    if key in ("video_integration", "generate_ref_images", "video_generation", "voiceover", "quality_check") and "_project" in inputs:
         selected["_project"] = inputs["_project"]
+    if key in {"timeline", "video_integration"}:
+        selected["_edit"] = inputs.get("_edit")
+    if key == "quality_check" and inputs.get("_edit"):
+        selected["_cuts"] = [{k: cut[k] for k in ("scene_index", "version_id", "clip_in", "duration")}
+                             for cut in inputs["_edit"]["cuts"] if cut["scene_index"] in ids]
+    if key == "voiceover" and (inputs.get("_delivery_voice") or inputs.get("_edit")):
+        capacities = voice_capacities((inputs.get("_edit") or {}).get("cuts", []))
+        # Independent auditions may outlast a trim so the editor can fit the
+        # cut to a line. Delivery tasks enforce the shortest actual occurrence.
+        limits = {s["scene_index"]: capacities[s["scene_index"]] for s in selected.get("storyboard", [])
+                  if s["scene_index"] in capacities and (inputs.get("_delivery_voice")
+                  or capacities[s["scene_index"]] > s["duration"] * SPEECH_RATE)}
+        if limits or inputs.get("_delivery_voice"):
+            selected["_voice_limits"] = limits
+        if inputs.get("_selected_voice"):
+            selected["_selected_voice"] = True
+    if key == "timeline":
+        selected["_voices"] = inputs.get("_voices", {})
+        if inputs.get("_manifest_gaps"):
+            selected["_manifest_gaps"] = inputs["_manifest_gaps"]
     if key in {"generate_ref_images", "video_generation"}:
         frames = inputs.get("_frames", {})
         selected["_frames"] = {i: frames.get(i, frames.get(str(i))) for i in ids if i in frames or str(i) in frames}
     if key == "video_generation" and "_videos" in inputs:
         selected["_videos"] = {row["scene_index"]: row for row in inputs["_videos"] if row["scene_index"] in ids}
     if key in {"brief", "outline_gen", "story_gen", "key_elements", "storyboard", "generate_ref_images", "video_generation"}:
-        selected["_memory"] = inputs.get("_memory", [])
+        selected["_memory"] = scoped_memory(inputs.get("_memory", []), inputs.get("_memory_context", {}), ids)
     if key in {"brief", "asset_binding", "storyboard", "outline_gen", "story_gen", "key_elements"}:
         selected["_assets"] = [a for a in inputs.get("_assets", []) if a["locked"] and (
             ids == [0] or not a["scene_indexes"] or set(ids).intersection(a["scene_indexes"]))]

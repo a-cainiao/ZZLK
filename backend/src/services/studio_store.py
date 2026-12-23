@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 import zlib
 from contextlib import closing
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 from agents.creative_intent import creative_topic
 from graphs.studio import Settings
+from services.studio_runtime import CURRENT_JOB, SCHEMA, Conflict, StudioRuntime
 
 
 def _title(title: str, request: str) -> str:
@@ -20,22 +22,20 @@ def _title(title: str, request: str) -> str:
     return title
 
 
-class Conflict(Exception):
-    pass
-
-
 class StudioStore:
     def __init__(self, path: Path):
         self.path = path
+        self.runtime = StudioRuntime(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._db()) as db:
+        with closing(self._db()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS revisions (
                     project TEXT NOT NULL, revision INTEGER NOT NULL, label TEXT NOT NULL,
                     created TEXT NOT NULL, state BLOB NOT NULL,
                     PRIMARY KEY (project,revision)
                 );
-            """)
+            """ + SCHEMA)
+            self.runtime.reap(db)
 
     def _db(self):
         return sqlite3.connect(self.path, timeout=10)
@@ -58,12 +58,13 @@ class StudioStore:
             """)
             return [dict(id=k, title=_title(t, request or ""), updated=ts) for k, t, request, ts in rows]
 
-    def get(self, project: str, revision: int | None = None):
+    def get(self, project: str, revision: int | None = None, *, current_owner=False):
         with closing(self._db()) as db:
             row = db.execute("""
-                SELECT state FROM revisions WHERE project=? AND (? IS NULL OR revision=?)
+                SELECT state, (SELECT job FROM studio_leases WHERE project=? AND expires>?)
+                FROM revisions WHERE project=? AND (? IS NULL OR revision=?)
                 ORDER BY revision DESC LIMIT 1
-            """, (project, revision, revision)).fetchone()
+            """, (project, time.time(), project, revision, revision)).fetchone()
             if not row:
                 raise LookupError("项目或版本不存在")
             payload = row[0]
@@ -74,7 +75,7 @@ class StudioStore:
             state["settings"] = Settings.model_validate(state["settings"]).model_dump()
             state["title"] = _title(state["title"], state["settings"]["user_request"])
             state.setdefault("origins", {})
-            return state
+            return (state, row[1]) if current_owner else state
 
     def versions(self, project: str):
         with closing(self._db()) as db:
@@ -84,8 +85,13 @@ class StudioStore:
             """, (project,))
             return [dict(revision=r, label=l, created=t) for r, l, t in rows]
 
-    def save(self, state: dict, label: str):
+    def save(self, state: dict, label: str, *, dispatch=None, completed=None, resolution=None, finish=False,
+             publish=None):
         new = {**state, "revision": state["revision"] + 1}
+        # A one-shot permission is valid for exactly one saved revision.
+        # Only an explicitly accepted input event advances it to the next one.
+        if (grant := (new.get("run") or {}).get("auto_delivery")) and grant["revision"] != new["revision"]:
+            new["run"] = {key: value for key, value in new["run"].items() if key != "auto_delivery"}
         now = datetime.now(timezone.utc).isoformat()
         payload = json.dumps(new, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         # Initial records retain their JSON titles for fast listing. Repeated prompts,
@@ -95,9 +101,24 @@ class StudioStore:
             payload = zlib.compress(payload.encode(), level=3)
         try:
             with closing(self._db()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                self.runtime.reap(db)
+                self.runtime.check_owner(db, new["id"])
+                if dispatch:
+                    self.runtime.claim(db, new["id"], **dispatch)
+                if completed:
+                    self.runtime.mark_done(db, CURRENT_JOB.get(), *completed)
+                if resolution:
+                    self.runtime.resolve(db, new["id"], *resolution)
+                if finish:
+                    self.runtime.release(db, CURRENT_JOB.get())
                 db.execute("INSERT INTO revisions VALUES (?,?,?,?,?)",
                            (new["id"], new["revision"], label, now,
                             payload))
+                # Only short local renames belong here. Staging, verification,
+                # and rollback of external files are the caller's responsibility.
+                if publish:
+                    publish()
         except sqlite3.IntegrityError as exc:
             raise Conflict("项目已更新，请刷新后使用最新版本") from exc
         return new

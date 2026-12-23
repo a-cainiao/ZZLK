@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agents.director import Suggestion, library_command, plan_message
+from agents.director import Suggestion, library_command, needs_frame_review, plan_message, resume_command
 from graphs.studio import DEPS, Settings
 
 
@@ -15,6 +15,38 @@ class DirectorTests(unittest.TestCase):
         self.context = Settings(user_request="旧主题").model_dump()
         self.prepared = {**self.context, "completed": list(DEPS)[:5],
                          "storyboard": [{"scene_index": i} for i in (1, 2, 3)]}
+
+    @patch("agents.director._suggest", side_effect=AssertionError("exact debug scope should be local"))
+    def test_numbered_canvas_steps_are_not_shot_numbers(self, _):
+        cases = [
+            ("只调试第十步", [10], []),
+            ("第 2 镜只跑第 10、11 步", [10, 11], [2]),
+            ("只执行第2步和第4步", [2, 4], []),
+            ("给第1、3镜重跑步骤10和11", [10, 11], [1, 3]),
+            ("只运行第05–11步", list(range(5, 12)), []),
+            ("从第4步执行到第6步", [4, 5, 6], []),
+            ("执行到第十一步", [1, 2, 3, 4, 5, 10, 11], []),
+            ("只调试选中的镜头的第10步", [10], [1, 3]),
+            ("禁止生成图片和视频，运行到第11步", [1, 2, 3, 4, 5, 10, 11], []),
+        ]
+        for message, indexes, shots in cases:
+            with self.subTest(message):
+                p = plan_message(message, {**self.prepared, "selected_shots": [1, 3]}, use_llm=True)
+                self.assertEqual(p["nodes"], [list(DEPS)[n - 1] for n in indexes])
+                self.assertEqual(p["scene_indexes"], shots)
+                self.assertEqual(p["user_request"], "旧主题")
+        p = plan_message("执行全流程，在第05步后暂停", self.prepared)
+        self.assertEqual((p["nodes"], p["pause_after"]), (list(DEPS), "storyboard"))
+        p = plan_message("运行到第11步，第5步后暂停", self.prepared)
+        self.assertEqual((p["nodes"][-1], p["pause_after"]), ("subtitles", "storyboard"))
+        p = plan_message("运行到第11步就停下", self.prepared)
+        self.assertEqual(p["nodes"][-1], "subtitles")
+        for message in ("第10步是什么？", "运行第15步", "执行第11到第5步", "禁止生成视频，运行到第9步",
+                        "不要执行第4步", "只运行第10步，在第5步后暂停", "第4镜调试第10步"):
+            with self.subTest(message):
+                self.assertFalse(plan_message(message, self.prepared)["nodes"])
+        quoted = plan_message("第2镜的字幕改成“运行第10步”", self.prepared)
+        self.assertEqual(quoted["changes"][0]["value"], "运行第10步")
 
     def test_chat_accepts_subject_without_classifier_and_keeps_requested_endpoint(self):
         for message in ("帮我生成女孩夏天JK跳舞视频，先完成分镜和素材绑定",
@@ -162,6 +194,19 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(plan["nodes"], ["voiceover"])
         self.assertTrue(plan["voiceover"])
         self.assertEqual(plan["scene_indexes"], [2])
+        self.assertTrue(plan["local_speech"])
+        done = {**self.prepared, "completed": list(DEPS)}
+        for message in ("自动完成第2镜配音", "第2镜合成语音", "给第二镜生成旁白 WAV", "用本地语音合成第2镜旁白",
+                        "第2镜配音，画面不要动", "离线合成第2镜旁白", "给第2镜生成语音，不拍视频"):
+            with self.subTest(message):
+                p = plan_message(message, done)
+                self.assertTrue(p.get("local_speech"))
+                self.assertFalse(p.get("export_mode"))
+                self.assertEqual((p["nodes"], p["scene_indexes"]), (["voiceover"], [2]))
+        self.assertEqual(plan_message("自动配音并更新字幕", done)["nodes"], ["voiceover", "subtitles"])
+        copy = plan_message("只写第2镜的配音文案", done)
+        self.assertFalse(copy["local_speech"])
+        self.assertEqual(copy["nodes"], ["voiceover"])
 
     @patch("agents.director._suggest", side_effect=AssertionError("unneeded model call"))
     def test_music_only_keeps_the_topic_and_visual_scope(self, _suggest):
@@ -189,7 +234,34 @@ class DirectorTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(plan_message(message, self.prepared)["nodes"], [])
 
+    def test_explicit_continuations_never_start_a_new_project_or_ignore_an_extra_constraint(self):
+        for text in ("继续未完成的执行", "继续剩下的步骤。", "请接着完成上次的导演任务", "恢复中断的任务"):
+            with self.subTest(text):
+                self.assertTrue(resume_command(text))
+                empty = plan_message(text, self.context)
+                self.assertFalse(empty["nodes"])
+                self.assertIn("没有可继续", empty["reply"])
+        for text in ("继续未完成的执行，不要生成视频", "继续第2镜", "请告诉我如何继续", "把字幕改成“继续”"):
+            self.assertFalse(resume_command(text))
+        self.assertTrue(resume_command("接着执行"))
+
+    def test_explicit_frame_review_before_production_is_a_gate(self):
+        for text in ("先让我看参考图，确认后再生成视频", "先复核首尾帧，再生成视频片段", "参考帧需要我确认后自动完成整片"):
+            with self.subTest(text):
+                self.assertTrue(needs_frame_review(text))
+                self.assertIn("video_generation", plan_message(text, self.context)["nodes"])
+        self.assertFalse(needs_frame_review("不用确认参考帧，先做分镜"))
+        self.assertFalse(plan_message("复核参考图", self.prepared)["nodes"])
+
     def test_numbered_clauses_exclusions_and_quoted_commands(self):
+        for mode in ("narration", "silent", "music", "source"):
+            ctx = {**self.prepared, "audio_mode": mode, "voiceover": mode == "narration"}
+            plan = plan_message("第2镜的旁白改为“回来”，先不配音", ctx)
+            self.assertEqual(plan["nodes"], [])
+            self.assertEqual(plan["changes"][0]["value"], "回来")
+            self.assertEqual(plan.get("audio_mode", mode), mode)
+        quoted = plan_message("第2镜旁白改成“先不配音，字幕不会消失。”", self.prepared)
+        self.assertEqual(quoted["nodes"], ["voiceover", "subtitles"])
         plan = plan_message("第一镜旁白改为“你好”，第二镜旁白改为“再见”", self.prepared)
         self.assertEqual([(r["scene_index"], r["value"]) for r in plan["changes"]], [(1,"你好"), (2,"再见")])
         plan = plan_message("第2镜画面改成海边，不要改第3镜", self.prepared)
@@ -250,6 +322,24 @@ class DirectorTests(unittest.TestCase):
         self.assertFalse(plan_message("本地导出 MP4", self.prepared)["nodes"])
         self.assertFalse(plan_message("不要导出 MP4", context)["nodes"])
 
+    def test_export_from_topic_separates_the_brief_from_delivery_controls(self):
+        command = "做一条8秒的茶山短片，两个镜头，自动配音，禁止生成视频，交付720p MP4"
+        plan = plan_message(command, self.context)
+        self.assertIn("茶山", plan["user_request"])
+        self.assertNotIn("交付", plan["user_request"])
+        self.assertEqual((plan["duration_seconds"], plan["scene_count"]), (8, 2))
+        self.assertEqual((plan["export_mode"], plan["export_resolution"]), ("narration", "720p"))
+        self.assertEqual(plan["nodes"], list(DEPS)[:5] + list(DEPS)[8:])
+        self.assertFalse(plan_message(command, {**self.context, "autonomous": False})["nodes"])
+        context = {**self.prepared, "local_clips": [1, 2, 3]}
+        for change in ("主题改为茶山", "8秒", "横屏", "4个镜头"):
+            with self.subTest(change=change):
+                conflict = plan_message(change + "，导出 MP4", context)
+                self.assertFalse(conflict["nodes"])
+                self.assertIn("原有素材已保留", conflict["reply"])
+        self.assertFalse(plan_message("先到剪辑清单，不导出MP4", self.context).get("export_mode"))
+        self.assertNotIn("剪辑清单", plan_message("主题是雨巷，先看剪辑清单", self.context)["user_request"])
+
     @patch("agents.director._suggest")
     def test_suggestion_obeys_explicit_scope_and_tool_allowlist(self, suggest):
         suggest.return_value = Suggestion(nodes=["video_generation"], scene_indexes=[1, 3])
@@ -260,6 +350,22 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(plan_message("重新处理一下", self.context, use_llm=True)["nodes"], [])
         suggest.return_value = Suggestion(nodes=["voiceover"], scene_indexes=[1])
         self.assertEqual(plan_message("换个声线", self.prepared, use_llm=True)["nodes"], ["voiceover"])
+
+    @patch("services.llm.get_llm_service")
+    def test_shot_memory_matches_director_prompt_and_planning_boundaries(self, llm):
+        note = "第2镜：禁止生成视频，服装用深蓝色"
+        ctx = {**self.prepared, "memory": ["全片使用自然光", note],
+               "memory_context": {note: {"scene_indexes": [2]}}, "completed": list(DEPS)[:7]}
+        llm.return_value.invoke_model.return_value = Suggestion()
+        first = plan_message("只给第1镜生成视频", ctx, use_llm=True)
+        prompt = llm.return_value.invoke_model.call_args.kwargs["user_prompt"]
+        self.assertIn("全片使用自然光", prompt)
+        self.assertNotIn("服装用深蓝色", prompt)
+        self.assertEqual(first["nodes"], ["video_generation"])
+        second = plan_message("只给第2镜生成视频", ctx, use_llm=True)
+        self.assertIn("服装用深蓝色", llm.return_value.invoke_model.call_args.kwargs["user_prompt"])
+        self.assertFalse(second["nodes"])
+        self.assertFalse(plan_message("给第1、2镜生成视频", ctx)["nodes"])
 
     @patch("services.llm.get_llm_service")
     def test_director_library_tool_limits_observation_to_locked_card_metadata(self, llm):

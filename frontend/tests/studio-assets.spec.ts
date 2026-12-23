@@ -30,7 +30,7 @@ async function save(page: Page, s: Project, card: object) {
   return await saved.json() as Project
 }
 
-async function scriptList(page: Page, step = "素材绑定", withShots = true) {
+async function scriptList(page: Page, step = "素材绑定", withShots = true, pauseForAssets = false) {
   const project = await fixture(page, "清单建卡")
   const path = api + "/" + project.id
   const written = await page.request.post(path + "/edit/story_gen", {
@@ -38,6 +38,7 @@ async function scriptList(page: Page, step = "素材绑定", withShots = true) {
   })
   const run = await page.request.post(path + "/run", {
     data: { revision: (await written.json()).revision, settings: project.settings,
+      ...(pauseForAssets && {pause_after: "key_elements", goal: {}, goal_limits: {images: 0, videos: 0}}),
       nodes: withShots ? ["key_elements", "storyboard", "asset_binding"] : ["key_elements"] },
   })
   expect(run.ok()).toBeTruthy()
@@ -178,6 +179,20 @@ test("分镜前从素材库进入清单，先上传场景设定再预览角色�
   expect(after.assets.map((a) => [a.name, a.locked, a.match_mode])).toEqual([["老宅", true, "auto"], ["沈舟", false, "auto"]])
   expect(after.outputs).toEqual(before.outputs)
   expect(requests).toEqual(["/images", "/assets", "/assets", "/assets", "/asset-image/preview"])
+})
+
+test("素材基准图同时显示模型未开启和累计限额，超限时不允许提交", async ({page}) => {
+  const {inspect, modal, read, path} = await scriptList(page, "要素提取", true, true)
+  await expect.poll(async () => (await read()).run?.status).toBe("paused")
+  const before = await read()
+  await inspect.getByRole("button", {name:"沈舟 AI 生图"}).click()
+  const preview = modal.locator(".artwork-estimate")
+  await expect(preview).toContainText("真实生图未开启")
+  await expect(preview).toContainText("提交将计入待继续任务。已用及预占 0 / 0 张图")
+  await expect(preview).toContainText("导演任务图片张数上限 0")
+  await expect(button(page, "确认付费生成 1 张基准图")).toHaveCount(0)
+  expect((await read()).run?.pending).toEqual(before.run?.pending)
+  expect((await (await page.request.get(path + "/usage")).json()).operations).toEqual([])
 })
 
 test("剧本清单可直接建卡预览，重复预览不重复建卡也不计费", async ({ page }, info) => {

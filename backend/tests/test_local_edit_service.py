@@ -49,7 +49,8 @@ class LocalEditTests(unittest.TestCase):
         graph = command[command.index("-filter_complex") + 1]
         self.assertIn("anullsrc", graph)
         self.assertIn("pad=720:1280", graph)
-        self.assertIn("concat=n=2:v=1:a=1", graph)
+        self.assertIn("concat=n=2:v=1:a=0", graph)
+        self.assertIn("concat=n=2:v=0:a=1", graph)
         self.assertEqual(command.count("-protocol_whitelist"), 2)
         self.assertEqual(command[command.index("-enable_drefs") + 1], "0")
         self.assertNotIn("江边日出", graph)

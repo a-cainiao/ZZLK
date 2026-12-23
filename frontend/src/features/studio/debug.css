@@ -87,3 +87,40 @@
 .vs-model-calls small {
   font-size: 11px;
 }
+.vs-trial { gap: 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere }
+.vs-trial > p, .vs-trial .pr-row > span, .vs-trial article p { color: var(--secondary-text); font-size: 12px }
+.vs-trial-rest { background: #f6f8fc; border-radius: 9px; padding: 8px 12px }
+.vs-trial-rest summary { cursor: pointer }
+.vs-trial-rest p { margin-top: 6px; font-size: 12px }
+.vs-trial-fill, .vs-trial .vs-trial-added, .vs-trial-reason {
+  border-radius: 10px; padding: 9px 12px; background: #f3f4ff; color: #464192;
+  line-height: 1.65; font-size: 12px; overflow-wrap: anywhere
+}
+.vs-trial-fill .pr-row { margin-bottom: 5px; font-size: 13px }
+.vs-trial-fill button { background: white }
+.vs-trial-fill p:last-child, .vs-trial-reason { color: var(--secondary-text) }
+.vs-trial-split { display: grid; grid-template-columns: 208px minmax(0,1fr); gap: 16px }
+.vs-trial-split nav { display: flex; flex-direction: column; gap: 3px; overflow: auto; max-height: 52vh; padding: 2px }
+.vs-trial-step { display: flex; align-items: center; gap: 8px; padding: 5px 10px; color: #465672; border-radius: 8px; white-space: nowrap }
+.vs-trial-step span { font-variant-numeric: tabular-nums; color: var(--secondary-text); font-size: 12px }
+.vs-trial-step small { border-radius: 4px; color: #554bc0; background: #f0efff; padding: 0 4px; font-size: 11px }
+.vs-trial-step svg { margin-left: auto; color: #158264 }
+.vs-trial-step[data-status="blocked"] svg { color: #8391ab }
+.vs-trial-step[data-status="failed"] svg { color: #c14425 }
+.vs-trial-step:hover { background: #f6f8fc }
+.vs-trial-step[aria-pressed="true"] { color: #443bb9; background: #eeecff; font-weight: 600 }
+.vs-trial article { min-width: 0; display: grid; align-content: start; gap: 9px }
+.vs-trial article pre { min-height: 130px; max-height: 38vh; margin: 0 }
+.vs-trial article .pr-warning { color: #944613 }
+.vs-trial-step .vs-trial-alert { background: #fff1d8; color: #8f520a }
+.vs-trial-reference { background: #f6f8fc; padding: 9px 12px; border-radius: 9px; font-size: 12px }
+.vs-trial-reference[data-result="same"] b { color: #147554 }
+.vs-trial-reference:is([data-result="failed"],[data-result="changed"],[data-result="unavailable"]) b { color: #944613 }
+.vs-trial-reference p { margin-top: 3px }
+.vs-trial article .debug-diff pre { margin-top: 5px }
+@media (max-width: 660px) {
+  .vs-trial-split { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .vs-trial-split nav { flex-direction: row; gap: 6px; padding-bottom: 6px }
+  .vs-trial-step { border: 1px solid var(--vs-line) }
+  .vs-trial article pre { max-height: 32vh }
+}

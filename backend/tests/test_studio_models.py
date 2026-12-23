@@ -185,9 +185,26 @@ class ModelSettingsTests(unittest.TestCase):
             blocked = self.client.post(path + "/resume-preview", json=resume).json()
             self.assertEqual((blocked["images"], blocked["confirmation"]), (2, ""))
             self.assertIn("超过本次上限 1 张", blocked["errors"][0])
+            mock = dict(blocked["plan"], real_images=False)
+            dry = self.client.post(path + "/preview", json=mock).json()
+            self.assertIn("核对", str(dry["errors"]))
+            self.assertEqual(self.client.post(path + "/run", json=mock).status_code, 422)
             self.save({"image_limit": 2})
             remaining = self.client.post(path + "/resume-preview", json=resume).json()
             self.assertEqual(remaining["scopes"], {"generate_ref_images": [3, 4]})
+            self.assertFalse(remaining["confirmation"])
+            self.assertIn("核对", str(remaining["errors"]))
+            self.assertEqual(self.client.post(path + "/resume", json=resume).status_code, 422)
+            ledger = self.client.get(path + "/usage").json()
+            uncertain, = [op for op in ledger["operations"] if op["status"] == "unknown"]
+            self.assertEqual(uncertain["scene"], 3)
+            self.assertEqual(ledger["budgets"]["session"]["used"]["images"], 4)
+            check = path + "/operations/" + uncertain["id"] + "/reconcile"
+            self.assertEqual(self.client.post(check, json=dict(resume, action="recover")).status_code, 422)
+            reconciled = self.client.post(check, json=dict(resume, action="released", note="模拟后台确认未收单"))
+            self.assertEqual(reconciled.status_code, 200, reconciled.text)
+            resume["revision"] = reconciled.json()["revision"]
+            remaining = self.client.post(path + "/resume-preview", json=resume).json()
             self.assertEqual((remaining["images"], remaining["errors"]), (2, []))
             self.assertEqual(self.client.post(path + "/resume", json=resume).status_code, 422)
             self.assertEqual(submitted, [1, 2, 1])
@@ -589,6 +606,95 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertEqual(adopted["assets"][0]["references"], [ref])
         self.assertEqual(adopted["assets"][0]["version"], 2)
         self.assertEqual(self.client.post(preview_path, json={**order, "revision": adopted["revision"]}).json()["input_count"], 1)
+        self.save({"image_limit": 2})
+        with patch.dict(os.environ, {"STUDIO_SESSION_MAX_IMAGES": "2"}):
+            pair = self.client.post(path + "/chat", json={"revision": adopted["revision"],
+                                                            "message": "只做第1镜首尾帧"}).json()["plan"]
+            estimate = self.client.post(path + "/preview", json={**pair, "real_images": True}).json()
+            self.assertEqual(estimate["images"], 2)
+            self.assertEqual(estimate["budgets"]["session"]["used"]["images"], 1)
+            self.assertIn("上限 2", str(estimate["errors"]))
+            self.assertFalse(estimate["confirmation"])
+        with patch.dict(os.environ, {"STUDIO_SESSION_MAX_IMAGES": "1"}):
+            preview = self.client.post(preview_path, json={**order, "revision": adopted["revision"]}).json()
+            self.assertIn("上限 1", str(preview["errors"]))
+            self.assertFalse(preview["confirmation"])
+        self.http.assert_not_called()
+
+    def test_artwork_at_checkpoint_spends_parent_budget_and_cannot_be_charged_twice_on_recovery(self):
+        import base64
+        from services.studio_runtime import current_operation
+
+        self.save({"image_limit": 2}, keys={"volcengine": SECRET})
+        project = self.client.post("/studio/projects", json={
+            "title": "暂停制作，补一张基准图", "settings": {"scene_count": 1, "duration_seconds": 5},
+        }).json()
+        path = "/studio/projects/" + project["id"]
+
+        def post(endpoint, data, token=""):
+            response = self.client.post(path + endpoint, json=data, headers={"x-studio-confirm": token})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        def wait(key, expected):
+            for _ in range(250):
+                state = self.client.get(path).json()
+                if state[key]["status"] != "running":
+                    break
+                time.sleep(.02)
+            self.assertEqual(state[key]["status"], expected, state[key]["detail"])
+            return state
+
+        initial = post("/assets", dict(revision=0, card=dict(kind="object", name="茶壶", locked=True)))
+        card = initial["assets"][0]["id"]
+        plan = post("/chat", dict(revision=initial["revision"], message="只做第一镜首尾帧",
+                                  goal_limits=dict(images=2, videos=0)))["plan"]
+        post("/run", dict(plan, pause_after="storyboard", real_images=True))
+        paused = wait("run", "paused")
+        goal = paused["director_task"]["id"]
+        image = dict(revision=paused["revision"], card_id=card, view="正面")
+        quote = post("/asset-image/preview", image)
+        self.assertEqual(quote["task_budget"]["limits"], dict(images=2, videos=0))
+        self.assertEqual(quote["task_budget"]["used"]["images"], 0)
+        self.assertTrue(quote["confirmation"])
+        video = post("/asset-video/preview", dict(revision=paused["revision"], card_ids=[card],
+                                                  action="放下茶壶", duration=5))
+        self.assertIn("导演任务视频段数上限 0", str(video["errors"]))
+        self.assertFalse(video["confirmation"])
+
+        # The fixture only records an already uploaded file, without creating any media.
+        key = self.client.post(path + "/images", files={"file": ("fixture.png", base64.b64decode(PIXEL),
+                                                                 "image/png")}).json()["key"]
+        def interrupted(*args):
+            operation = current_operation()
+            operation.before_send("image", 1)
+            operation.saved("studio-reference://" + key)
+            raise ValueError("写入候选前中断")
+
+        with patch("harness.studio.generate_artwork", side_effect=interrupted) as provider:
+            post("/asset-image/run", image, quote["confirmation"])
+            failed = wait("artwork", "failed")
+            provider.assert_called_once()
+        receipts = self.client.get(path + "/usage").json()
+        item, = receipts["operations"]
+        self.assertEqual((item["goal"], item["status"]), (goal, "stored"))
+        self.assertNotEqual(item["job"], paused["run"]["id"])
+        self.assertEqual(receipts["budgets"]["goal"]["used"]["images"], 1)
+        recovered = post("/operations/" + item["id"] + "/reconcile", dict(revision=failed["revision"], action="recover"))
+        self.assertEqual(recovered["director_task"], paused["director_task"])
+        self.assertEqual(recovered["run"], paused["run"])
+        self.assertEqual(recovered["artwork_candidates"][0]["key"], key)
+        remaining = post("/resume-preview", dict(revision=recovered["revision"]))
+        self.assertEqual(remaining["budgets"]["goal"]["used"]["images"], 1)
+        self.assertEqual(remaining["images"], 2)
+        self.assertIn("导演任务图片张数上限 2", str(remaining["errors"]))
+        self.assertFalse(remaining["confirmation"])
+        allowed = post("/asset-image/preview", dict(image, revision=recovered["revision"]))
+        self.assertTrue(allowed["confirmation"])
+        restored = post("/restore/" + str(paused["revision"]), dict(revision=recovered["revision"]))
+        independent = post("/asset-image/preview", dict(image, revision=restored["revision"]))
+        self.assertNotIn("task_budget", independent)
+        self.assertEqual(self.client.get(path + "/usage").json()["budgets"]["project"]["used"]["images"], 1)
         self.http.assert_not_called()
 
     def test_turnaround_sends_signed_guide_images_in_preview_order_without_adopting_them(self):
@@ -756,6 +862,22 @@ class ModelSettingsTests(unittest.TestCase):
         signed = self.client.post(path + "/preview", json=plan).json()
         self.assertEqual(signed["errors"], [])
         self.assertEqual((signed["images"], signed["videos"]), (1, 0))
+        from services.studio_assets import reference_path
+        from services.studio_generation import image_input
+        original = base64.b64decode(encoded)
+        local = reference_path(self.root, project["id"], key)
+        local.write_bytes(original[:-1] + b"x")
+        rejected = self.client.post(path + "/preview", json=plan).json()
+        self.assertFalse(rejected["confirmation"])
+        self.assertIn("校验值不符", str(rejected["errors"]))
+        with self.assertRaisesRegex(ValueError, "校验值不符"):
+            image_input(self.root, project["id"], "studio-reference://" + key)
+        denied = self.client.post(path + "/run", json=plan, headers={"x-studio-confirm": signed["confirmation"]})
+        self.assertEqual(denied.status_code, 422)
+        self.assertFalse(self.client.get(path + "/usage").json()["operations"])
+        repair = self.client.post(path + "/images", files={"file": ("first.png", original, "image/png")})
+        self.assertEqual(repair.json()["key"], key)
+        self.assertEqual(local.read_bytes(), original)
         with patch("requests.post") as submit:
             submit.return_value.status_code = 200
             submit.return_value.json.return_value = {"data": [{"b64_json": encoded}]}
@@ -825,6 +947,65 @@ class ModelSettingsTests(unittest.TestCase):
             self.assertTrue(self.client.get(path + "/images/" + key).content.startswith(b"\x89PNG"))
             self.assertFalse(state["valid"].get("generate_ref_images"))
             self.assertEqual(self.client.post(path + "/resume", json={"revision": state["revision"]}).status_code, 422)
+            ledger = self.client.get(path + "/usage").json()
+            operation, = ledger["operations"]
+            self.assertEqual(operation.get("partial_first"), key)
+            route = path + "/operations/" + operation["id"] + "/reconcile"
+            # The editor is allowed to finish a subtitle while accounting is
+            # pending. The paid first frame still belongs to this same shot.
+            shots = state["outputs"]["storyboard"]
+            shots[0]["caption"] = "后来补上的字幕"
+            edit = self.client.post(path + "/edit/storyboard", json=dict(revision=state["revision"], value=shots))
+            self.assertEqual(edit.status_code, 200, edit.text)
+            state = edit.json()
+            self.assertTrue(state["run"]["edited"])
+            refreshed, = self.client.get(path + "/usage").json()["operations"]
+            self.assertEqual(refreshed.get("partial_first"), key)
+            decision = dict(revision=state["revision"], action="charged", note="已核对模拟账单", keep_first=True)
+            self.assertEqual(self.client.post(route, json=dict(decision, action="released")).status_code, 422)
+            self.assertEqual(self.client.post(route, json=dict(decision, note="")).status_code, 422)
+            receipt = self.client.post(route, json=decision)
+            self.assertEqual(receipt.status_code, 200, receipt.text)
+            kept = receipt.json()
+            self.assertEqual(kept["run"]["status"], "paused")
+            self.assertEqual(kept["director_task"]["id"], state["director_task"]["id"])
+            self.assertFalse(kept["valid"].get("generate_ref_images"))
+            self.assertEqual(kept["recovered_frames"][0]["keys"], [key])
+            self.assertEqual(kept["review"]["pending_receipts"], [])
+            resume = dict(revision=kept["revision"])
+            with patch.dict(os.environ, {"STUDIO_SESSION_MAX_IMAGES": "2"}):
+                capped = self.client.post(path + "/resume-preview", json=resume).json()
+                self.assertEqual(capped["images"], 1)
+                self.assertIn("上限 2", str(capped["errors"]))
+                self.assertFalse(capped["confirmation"])
+            remaining = self.client.post(path + "/resume-preview", json=resume).json()
+            self.assertEqual(remaining["errors"], [])
+            self.assertEqual(remaining["scopes"], {"generate_ref_images": [1]})
+            self.assertEqual(remaining["frame_plan"]["1"]["reuse_first_url"], "studio-reference://" + key)
+            self.assertEqual(remaining["frame_plan"]["1"]["recovered_from"], operation["id"])
+            self.assertEqual((remaining["images"], remaining["videos"]), (1, 0))
+            self.assertTrue(remaining["confirmation"])
+            self.assertEqual(self.client.post(path + "/run", json=remaining["plan"],
+                headers={"x-studio-confirm": signed["confirmation"]}).status_code, 422)
+            self.assertEqual(self.client.post(path + "/resume", json=resume).status_code, 422)
+            self.assertEqual(self.client.post(route, json=decision).status_code, 409)
+            self.assertEqual(submit.call_count, 1)
+            shots = kept["outputs"]["storyboard"]
+            self.assertEqual(shots[0]["caption"], "后来补上的字幕")
+            shots[0]["dialogue_or_voiceover"] = "来看看"
+            edit = self.client.post(path + "/edit/storyboard", json=dict(resume, value=shots))
+            self.assertEqual(edit.status_code, 200, edit.text)
+            resume = dict(revision=edit.json()["revision"])
+            still_one = self.client.post(path + "/resume-preview", json=resume).json()
+            self.assertEqual(still_one["errors"], [])
+            self.assertEqual(still_one["images"], 1)
+            self.assertEqual(still_one["frame_plan"]["1"]["recovered_from"], operation["id"])
+            shots[0]["description"] = "新的动作"
+            edit = self.client.post(path + "/edit/storyboard", json=dict(resume, value=shots))
+            self.assertEqual(edit.status_code, 200, edit.text)
+            changed = self.client.post(path + "/resume-preview", json={"revision": edit.json()["revision"]}).json()
+            self.assertFalse(changed.get("confirmation"))
+            self.assertIn("首帧", str(changed))
             self.assertEqual(submit.call_count, 1)
         self.http.assert_not_called()
 

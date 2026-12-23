@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUp,
@@ -9,6 +9,7 @@ import {
   Clapperboard,
   Clock3,
   Film,
+  FlaskConical,
   FolderPlus,
   History,
   Layers3,
@@ -23,32 +24,36 @@ import {
   ShieldCheck,
   Sparkles,
   Workflow,
+  ListChecks,
+  Scissors,
   X,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Canvas, ShotStrip } from "./Canvas"
 import { Inspector } from "./Inspector"
-import { Compare, ModelCalls, PreviewImpact, StepTrace } from "./Debug"
-import type { Trace } from "./client"
-import { ArtLibrary } from "./ArtLibrary"
+import { Compare, ModelCalls, PlanTrialView, PreviewImpact, StepTrace, TrialUpstream } from "./Debug"
+import type { Adoption, AssemblyDraft, AutoDelivery, ClipMatches, FileAudit, PlanTrial, RoundSelection, Trace } from "./client"
+import { DeliveryPermission, GoalPreview, RetryActions, TaskBadge, TaskPanel, TaskRounds, VoiceRetry } from "./TaskPanel"
+import { ClipAdoption, MatchPreview } from "./MaterialChoices"
 import type { CardAction } from "./AssetList"
-import { AssetCanvas, type CanvasRequest } from "./AssetCanvas"
+import type { CanvasRequest } from "./AssetCanvas"
 import type { ArtworkPreview } from "./Artwork"
-import { LocalEdit } from "./LocalEdit"
-import { ModelSettings } from "./ModelSettings"
 import { ExportControls, SavedFrameReview, VideoPreview, VideoSettings, money, videoSummary } from "./VideoControls"
 import { BindingPlan, FramePlan } from "./FrameStrategy"
-import { ProjectForm } from "./ProjectForm"
-import { ShotMedia } from "./ShotMedia"
-import { Storyboard } from "./Storyboard"
+import type { MediaSection } from "./ShotMedia"
 import {
   audioLabels,
   call,
+  deliveryLabel,
   textOrigins,
   textSteps,
   upstream,
   type AssetRequirement,
   type Catalog,
+  type Delivery,
+  type DeliveryCheck,
+  type EditProposal,
+  type ImportCandidates,
   type Plan,
   type Preview,
   type Project,
@@ -56,6 +61,18 @@ import {
   type Version,
 } from "./client"
 import "./studio.css"
+
+const EditDesk = lazy(() => import("./EditDesk").then(m => ({default: m.EditDesk})))
+const AssemblyDesk = lazy(() => import("./AssemblyDesk"))
+const DeliveryPackage = lazy(() => import("./DeliveryPackage"))
+const ArtLibrary = lazy(() => import("./ArtLibrary").then(m => ({default: m.ArtLibrary})))
+const ModelSettings = lazy(() => import("./ModelSettings").then(m => ({default: m.ModelSettings})))
+const ProjectForm = lazy(() => import("./ProjectForm").then(m => ({default: m.ProjectForm})))
+const Storyboard = lazy(() => import("./Storyboard").then(m => ({default: m.Storyboard})))
+const ProjectFiles = lazy(() => import("./ProjectFiles"))
+const AssetCanvas = lazy(() => import("./AssetCanvas").then(m => ({default: m.AssetCanvas})))
+const LocalEdit = lazy(() => import("./LocalEdit").then(m => ({default: m.LocalEdit})))
+const ShotMedia = lazy(() => import("./ShotMedia").then(m => ({default: m.ShotMedia})))
 
 const changeLabels: Record<string, string> = {
   description: "画面",
@@ -221,7 +238,19 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
   const [trace, setTrace] = useState<Trace>()
   const [compare, setCompare] = useState<Project>()
   const [auto, setAuto] = useState(false)
+  const [permission, setPermission] = useState<AutoDelivery>()
+  const [round, showRound] = useState<RoundSelection>()
   const [dialog, setDialog] = useState(initialPreview ? "执行预览" : "")
+  function reviewDelivery(choice: AutoDelivery) {
+    setPermission(choice)
+    setDialog("自动交付")
+  }
+  const [mediaSection, setMediaSection] = useState<MediaSection>()
+  function openMedia(index?: number, section?: MediaSection) {
+    if (index) setScenes([index])
+    setMediaSection(section)
+    setDialog("镜头素材")
+  }
   const [initialAsset, setInitialAsset] = useState<AssetRequirement>()
   const [cardAction, setCardAction] = useState<CardAction>()
   const [initialDesign, setInitialDesign] = useState<ArtworkPreview>()
@@ -239,14 +268,25 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
     setDialog("素材画布")
   }
   const [preview, setPreview] = useState<Preview | undefined>(initialPreview)
+  const [offlineTrial, showTrial] = useState<{report: PlanTrial; origin: "执行预览" | "执行轮次" | ""}>()
+  const [unapplied, setUnapplied] = useState(false)
+  const [adoption, propose] = useState<Adoption>()
+  const [assembly, setAssembly] = useState<AssemblyDraft>()
+  const [matches, setMatches] = useState<ClipMatches>()
+  const [editProposal, draftCut] = useState<EditProposal>()
+  const [rehearsal, showRehearsal] = useState<number[]>()
+  const [showManifest, requestManifest] = useState(false)
   const [pendingPlan, setPendingPlan] = useState<Plan>()
   const adjustingLimit = (dialog === "调整生图上限" || dialog === "调整视频上限") && !!preview
+  const trialBack = dialog === "离线试跑" ? offlineTrial?.origin || "" : ""
   const replacedFrames = preview?.scopes.generate_ref_images || []
   const existingImages = p.outputs.generate_ref_images?.filter(
     (row) => replacedFrames.includes(row.scene_index) && !preview?.frame_plan?.[row.scene_index]?.reuse_first_url &&
       row.first_frame_url?.startsWith("studio-reference://")
   ).map((row) => row.scene_index)
   const [versions, setVersions] = useState<Version[]>([])
+  const [fileAudit, setFileAudit] = useState<FileAudit>()
+  const [deliveryReport, setDeliveryReport] = useState<DeliveryCheck>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const [left, toggleLeft] = useState(true)
@@ -257,6 +297,9 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
   const disabled = busy || pending || makingArtwork
   const step = steps.find((s) => s.id === focus) || steps[0]
   const label = (key: string) => {
+    if (key === "voiceover" && dialog === "离线试跑" && offlineTrial?.report.settings.audio_mode) {
+      return audioLabels[offlineTrial.report.settings.audio_mode]
+    }
     if (key === "voiceover" && dialog === "执行预览" && preview?.plan.settings.audio_mode) {
       return audioLabels[preview.plan.settings.audio_mode]
     }
@@ -271,8 +314,24 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
     ? "在「参数」勾选使用真实文本模型并保存，即可重做。"
     : catalog.can_configure ? "可在「设置」配置并启用真实文本模型。" : "请先在服务端启用文本模型。"
   const previewText = preview && textSteps.some((key) => preview.scopes[key]?.length)
+  const later = preview?.after_pause ?? {}
+  const batch = preview?.plan.resume_scenes
+  const held = preview?.held ?? {}
+  const waitingShots = new Set(p.run?.pending.flatMap(key => p.run?.remaining?.[key] ?? []))
+  const canResumeShots = scenes.length > 0 && p.status.storyboard === "success" &&
+    !p.run?.pending.includes("storyboard") && scenes.every(i => waitingShots.has(i) &&
+      (!p.run?.plan.scene_indexes.length || p.run.plan.scene_indexes.includes(i)))
+  const canResumeNodes = selected.length > 0 && (!scenes.length || canResumeShots) &&
+    p.status.storyboard === "success" && !p.run?.pending.includes("storyboard") &&
+    selected.every(key => key !== "storyboard" && steps.some(s => s.id === key && s.scope === "scene") &&
+      p.run?.pending.includes(key) && p.run.remaining?.[key]?.some(i => !scenes.length || scenes.includes(i)))
+  const previewSteps = preview ? [...Object.keys(preview.scopes), ...Object.keys(later)] : []
+  const previewRows = preview?.plan.resume_nodes
+    ? [...preview.plan.resume_nodes, ...preview.plan.nodes.filter(key => !preview.plan.resume_nodes?.includes(key))]
+    : preview?.plan.nodes ?? []
   const videoOnly = preview?.plan.nodes.length === 1 && preview.plan.nodes[0] === "video_generation"
-  const videoOptions = preview?.plan.nodes.includes("video_generation") && catalog.video && preview.video_plan &&
+  const videoOptions = preview?.plan.nodes.includes("video_generation") && (!batch || preview.scopes.video_generation) &&
+    !preview.retry_revision && catalog.video && preview.video_plan &&
     <VideoPreview catalog={catalog.video} preview={preview} project={p} busy={disabled} inspect={inspect} pendingPlan={pendingPlan}
       limit={catalog.media.videos} settings={catalog.can_configure ? () => setDialog("调整视频上限") : undefined} />
   // A reused downstream result can omit its inputs from both scopes and reused.
@@ -338,17 +397,37 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
       reuse_valid: nodes.length === steps.length,
     }
   }
-  async function run(plan: Plan, confirmation?: string, revision = catalog.models_revision) {
+  async function run(plan: Plan, confirmation?: string, revision = catalog.models_revision, delivery?: Delivery) {
+    if (delivery && (plan.nodes.length || !plan.changes?.length || plan.real_images || plan.real_video || plan.use_llm))
+      throw new Error("文案确认只允许保存文字修改，请重新预览。")
     const result = await call<Project>(path + "/run", plan, confirmation, revision)
     update(result)
     setDialog("")
     setDraft("")
-    setScenes(plan.scene_indexes)
-    setFocus(plan.nodes.at(-1) || "storyboard")
-    setSelected(plan.nodes.length ? plan.nodes : ["storyboard"])
-    setMode(plan.nodes.length <= 1 ? "单步" : plan.nodes.length === steps.length ? "全流程" : "多选")
+    const nodes = plan.resume_scenes && result.run
+      ? result.run.pending.slice(0, plan.pause_after ? result.run.pending.indexOf(plan.pause_after) + 1 : undefined)
+      : plan.nodes
+    setScenes(plan.resume_scenes ?? plan.scene_indexes)
+    setFocus(plan.pause_after || nodes.at(-1) || "storyboard")
+    setSelected(nodes.length ? nodes : ["storyboard"])
+    setMode(nodes.length <= 1 ? "单步" : nodes.length === steps.length ? "全流程" : "多选")
+    if (delivery) {
+      try {
+        await previewRemaining(result.revision, delivery)
+      } catch (error) {
+        throw new Error("文案已保存，交付预览未完成。" + (error instanceof Error ? error.message : "请重新预览。"))
+      }
+    }
   }
   async function fetchPreview(plan: Plan, revision = catalog.models_revision) {
+      if (plan.goal && !plan.resume_id) {
+        const deliverable = plan.export_mode && plan.export_mode !== "mock" ? "mp4"
+          : plan.nodes.includes("video_integration") ? "manifest"
+          : plan.local_speech && plan.nodes.at(-1) === "voiceover" ? "audition" : "steps"
+        plan = {...plan, goal: {...plan.goal, deliverable, require_review: deliverable === "mp4" && !!plan.goal.require_review,
+          require_voice_review: plan.export_mode === "narration" && !!plan.goal.require_voice_review,
+          allow_gaps: deliverable === "manifest" && !!plan.goal.allow_gaps}}
+      }
       const result = await call<Preview>(path + "/preview", plan, undefined, revision)
       const onlyWriting = plan.nodes.length && plan.nodes.every((id) => textSteps.includes(id) || id === "asset_binding")
       if (onlyWriting && (result.images || result.videos || result.real_media || result.plan.real_images ||
@@ -356,6 +435,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
         [...result.plan.nodes, ...Object.keys(result.scopes)].some((id) => !plan.nodes.includes(id)))) {
         throw new Error("预览超出了所选步骤，已停止。请重新检查运行范围。")
       }
+      setUnapplied(false)
       setPreview({
         ...result,
         models_revision: result.models_revision || revision,
@@ -369,6 +449,25 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
     if (preview?.confirmation) setPreview({ ...preview, confirmation: "" })
     void perform(() => fetchPreview(plan, revision)).finally(() => setPendingPlan(undefined))
   }
+  function tryPlan(estimate: Preview, fillInputs = false) {
+    return perform(async () => {
+      const endpoint = path + "/trial-plan" + (fillInputs ? "?fill_inputs=true" : "")
+      const report = await call<PlanTrial>(endpoint, estimate.plan, undefined, estimate.models_revision)
+      showTrial({report, origin: "执行预览"})
+      setDialog("离线试跑")
+    })
+  }
+  function tryRound(number: number) {
+    const task = p.director_task
+    if (disabled || !task) return
+    return perform(async () => {
+      const source = {revision: p.revision, task_id: task.id}
+      const report = await call<PlanTrial>(path + "/rounds/" + number + "/trial", source)
+      showRound({...source, number})
+      showTrial({report, origin: "执行轮次"})
+      setDialog("离线试跑")
+    })
+  }
   function previewPreparation() {
     // Keep this shortcut separate from chat automation, even if auto-execute is checked.
     const nodes = [...textSteps, "asset_binding"]
@@ -381,18 +480,87 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
       reply: "从主题策划到素材绑定，覆盖全片。不会生成图片或视频，旧版本可从历史恢复。",
     })
   }
+  async function openHistory(report?: FileAudit) {
+    setVersions(await call<Version[]>(path + "/versions"))
+    setFileAudit(report)
+    setDialog("版本历史")
+  }
+  function checkFiles() {
+    return perform(async () => openHistory(await call<FileAudit>(path + "/files/check", {revision:p.revision})))
+  }
+  function openPackage(report: DeliveryCheck) {
+    setDeliveryReport(report)
+    setDialog("成片交付包")
+  }
+  function checkPackage() {
+    return perform(async () => openPackage(await call<DeliveryCheck>(path + "/delivery-check", {revision:p.revision})))
+  }
   function ask(text: string) {
     if (!text.trim() || disabled) return
     perform(async () => {
-      const data = await call<Preview | {
+      const data = await call<Preview | {adoption: Adoption; manifest: boolean} | {matches: ClipMatches} | {edit_proposal: EditProposal}
+        | {assembly: AssemblyDraft} | {delivery_check: DeliveryCheck} | {task_round: RoundSelection}
+        | {auto_delivery: AutoDelivery} | {files: FileAudit} | {plan_trial: PlanTrial}
+        | {rehearsal:{revision:number; scene_indexes:number[]}} | {
         project: Project; canvas?: CanvasRequest; collect?: boolean; design?: ArtworkPreview
       }>(path + "/chat", {
         revision: p.revision,
         message: text,
+        ...(auto && { autonomous: true }),
         use_llm: useLLM,
         selected_nodes: selected,
         selected_shots: scenes,
       }, undefined, catalog.models_revision)
+      if ("plan_trial" in data) {
+        showTrial({report:data.plan_trial, origin:""})
+        setDraft("")
+        setDialog("离线试跑")
+        return
+      }
+      if ("task_round" in data) {
+        showRound(data.task_round)
+        setDialog("执行轮次")
+        setDraft("")
+        return
+      }
+      if ("delivery_check" in data) {
+        openPackage(data.delivery_check)
+        setDraft("")
+        return
+      }
+      if ("auto_delivery" in data) {
+        reviewDelivery(data.auto_delivery)
+        setDraft("")
+        return
+      }
+      if ("files" in data) {
+        await openHistory(data.files)
+        setDraft("")
+        return
+      }
+      if ("assembly" in data) {
+        openAssembly(data.assembly)
+        return
+      }
+      if ("matches" in data) {
+        showMatches(data.matches)
+        return
+      }
+      if ("adoption" in data) {
+        propose(data.adoption)
+        requestManifest(data.manifest)
+        setDialog("采用素材短片")
+        return
+      }
+      if ("edit_proposal" in data || "rehearsal" in data) {
+        const viewing = "rehearsal" in data
+        if (viewing && data.rehearsal.revision !== p.revision) throw new Error("项目版本已变化，请重新预演")
+        if (viewing) setDraft("")
+        showRehearsal(viewing ? data.rehearsal.scene_indexes : undefined)
+        draftCut(viewing ? undefined : data.edit_proposal)
+        setDialog("多轨剪辑")
+        return
+      }
       if ("project" in data) {
         update(data.project)
         setDraft("")
@@ -406,7 +574,13 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
       }
       if (
         auto &&
+        !data.delivery &&
+        !data.feedback_revision &&
+        !data.retry_revision &&
+        !data.plan.resume_scenes &&
+        !data.replaces_run &&
         !data.real_media &&
+        !data.goal?.blockers.length &&
         !data.plan.video_choice && !Object.keys(data.plan.video_choices || {}).length &&
         data.plan.video_budget_fen == null &&
         !data.errors.length &&
@@ -415,6 +589,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
       )
         await run(data.plan, undefined, data.models_revision)
       else {
+        setUnapplied(false)
         setPreview({ ...data, models_revision: data.models_revision || catalog.models_revision })
         setDialog("执行预览")
       }
@@ -428,12 +603,81 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
       </button>
     </div>
   )
+  function showMatches(result: ClipMatches) {
+    setMatches(result)
+    setDialog("批量匹配候选短片")
+  }
+  async function matchCandidates(revision: number, target: "missing" | "issues") {
+    showMatches(await call<ClipMatches>(path + "/asset-clips/match", {revision, target}))
+  }
+  const importCandidates: ImportCandidates = (files, cardIds, match) => {
+    if (disabled) return
+    perform(async () => {
+      if (files.length > 60 || files.reduce((sum, f) => sum + f.size, 0) > 2 * 1024 ** 3)
+        throw new Error("每批最多 60 段、合计 2 GiB。请分批导入。")
+      const oversized = files.find(f => f.size > 256 * 1024 ** 2)
+      if (oversized) throw new Error("「" + oversized.name + "」超过单段 256 MiB 上限。")
+      const query = new URLSearchParams({revision: String(p.revision)})
+      cardIds.forEach(id => query.append("card_ids", id))
+      const body = new FormData()
+      files.forEach(file => body.append("files", file))
+      const next = await call<Project>(path + "/asset-clips/import?" + query, body)
+      update(next)
+      if (match) await matchCandidates(next.revision, match)
+    })
+  }
+  async function previewRemaining(revision: number, delivery?: Delivery, through?: "next", scene_indexes?: number[], nodes?: string[]) {
+    const url = delivery ? "/delivery-preview" : "/resume-preview"
+    const result = await call<Preview>(path + url, {revision, delivery, through, scene_indexes, nodes}, undefined, catalog.models_revision)
+    if (nodes && (!result.plan.resume_nodes ||
+      [...result.plan.resume_nodes, ...Object.keys(result.scopes), ...Object.keys(result.after_pause ?? {})]
+        .some(key => !nodes.includes(key)))) {
+      throw new Error("预览超出了所选步骤，已停止。请刷新并核对原任务范围。")
+    }
+    if (scene_indexes && (!result.plan.resume_scenes ||
+        [...Object.values(result.scopes), ...Object.values(result.after_pause ?? {})].some(ids =>
+          ids.some(i => !scene_indexes.includes(i))))) {
+      throw new Error("预览超出了所选镜头，已停止。请刷新并核对原任务范围。")
+    }
+    if (delivery && (result.real_media || result.plan.real_images || result.plan.real_video ||
+        result.plan.nodes.some(key => ["video_generation", "generate_ref_images"].includes(key)))) {
+      throw new Error("本次交付仅使用已有片段，预览包含额外生成步骤，已停止。")
+    }
+    setUnapplied(false)
+    setPreview({ ...result, models_revision: result.models_revision || catalog.models_revision })
+    setDialog("执行预览")
+  }
+  function previewRetry(source: number, line?: string) {
+    perform(async () => {
+      const result = await call<Preview>(path + "/retry-preview", {revision: p.revision, source, line}, undefined, catalog.models_revision)
+      setUnapplied(false)
+      setPreview(result)
+      setDialog("执行预览")
+    })
+  }
+  function adoptMatches(chosen: ClipMatches["items"], resume: boolean) {
+    perform(async () => {
+      if (!matches || !chosen.length || matches.revision !== p.revision) return
+      const items = chosen.map(({scene_index, clip_id, receipt, offset}) => ({scene_index, clip_id, receipt, offset}))
+      const manual = resume && p.auto_delivery?.enabled
+      const next = await call<Project>(path + "/asset-clips/adopt-batch" + (manual ? "?manual=true" : ""),
+        {revision: matches.revision, target: matches.target, items})
+      update(next)
+      setDraft("")
+      setScenes(items.map(item => item.scene_index))
+      setFocus("quality_check")
+      setSelected(["quality_check"])
+      setMode("单步")
+      setStart("")
+      setDialog(resume || p.auto_delivery?.enabled ? "任务与费用" : "")
+      if (resume && next.run?.status !== "running") await previewRemaining(next.revision, matches.delivery)
+    })
+  }
   function service(action: string) {
     perform(async () => {
-      if (action === "resume" && (p.run?.edited || p.run?.plan.use_llm || p.run?.plan.real_images || p.run?.plan.real_video)) {
-        const result = await call<Preview>(path + "/resume-preview", { revision: p.revision }, undefined, catalog.models_revision)
-        setPreview({ ...result, models_revision: result.models_revision || catalog.models_revision })
-        setDialog("执行预览")
+      if (action === "resume" && (p.run?.edited || p.run?.plan.use_llm || p.run?.plan.real_images || p.run?.plan.real_video ||
+          p.run?.plan.goal?.require_frame_review || p.run?.plan.goal?.deliverable === "mp4")) {
+        await previewRemaining(p.revision)
         return
       }
       const result = await call<Project>(path + "/" + action, { revision: p.revision }, undefined, catalog.models_revision)
@@ -444,6 +688,54 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
         setScenes([])
         chooseMode("单步")
       }
+    })
+  }
+  function openTrace(revision: number) {
+    perform(async () => {
+      setTrace(await call<Trace>(path + "/trace/" + revision))
+      setDialog("步骤调试")
+    })
+  }
+  function openEdit() {
+    draftCut(undefined)
+    showRehearsal(undefined)
+    setDialog("多轨剪辑")
+  }
+  function openAssembly(draft?: AssemblyDraft) {
+    setAssembly(draft)
+    setDialog("用候选短片建分镜")
+  }
+  function acceptAssembly(draft: AssemblyDraft, delivery?: Delivery) {
+    perform(async () => {
+      const next = await call<Project>(path + "/asset-clips/assemble", draft.request, draft.receipt)
+      update(next)
+      if (draft.request.instruction) setDraft("")
+      setScenes([])
+      setMode("单步")
+      setStart("")
+      setFocus("storyboard")
+      setSelected(["storyboard"])
+      setAssembly(undefined)
+      openEdit()
+      if (delivery) await previewRemaining(next.revision, delivery)
+    })
+  }
+  function prepareCut(project: Project, mode: NonNullable<Plan["export_mode"]>, explicitAudio=false) {
+    const manifest = mode === "mock"
+    if (!manifest && project.director_task?.deliverable === "mp4" &&
+        project.run?.pending.includes("video_integration") && ["paused","failed"].includes(project.run.status)) {
+      perform(() => previewRemaining(project.revision, {
+        deliverable:"mp4", resolution:"auto", limits:{}, require_review:false, require_voice_review:false,
+        instruction:"沿用当前剪辑预览本地交付", audio:explicitAudio && (mode === "narration" || mode === "source") ? mode : "auto",
+      }))
+      return
+    }
+    inspect({
+      ...makePlan(["quality_check", "voiceover", "subtitles", "timeline", "video_integration",
+        ...(manifest ? [] : ["asset_management"])]),
+      revision: project.revision, settings: project.settings, use_llm: false, scene_indexes: [],
+      goal: {deliverable: manifest ? "manifest" : "mp4", allow_gaps: manifest, forbidden: ["generate_ref_images", "video_generation"]},
+      export_mode: mode, reuse_valid: true,
     })
   }
   return (
@@ -473,7 +765,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
         <div className="vs-spacer" />
         <span className="vs-safe">
           <ShieldCheck size={15} />
-          {makingArtwork || (busy && (p.run?.plan.real_images || p.run?.plan.real_video))
+          {makingArtwork || (busy && (p.run?.real_media ?? (p.run?.plan.real_images || (p.run?.plan.real_video && !!p.run.video_plan?.items.length))))
             ? "真实生成中"
             : catalog.media?.images || catalog.media?.videos
               ? "默认模拟"
@@ -487,12 +779,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           <span>参数</span>
         </button>
         <button
-          onClick={() =>
-            perform(async () => {
-              setVersions(await call<Version[]>(path + "/versions"))
-              setDialog("版本历史")
-            })
-          }
+          onClick={() => perform(() => openHistory())}
           title="版本历史"
         >
           <History />
@@ -501,6 +788,9 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
         <button title="素材库" onClick={() => openLibrary()}>
           <Images />
           <span>素材库</span>
+        </button>
+        <button title="任务与费用" aria-label="任务与费用" onClick={() => setDialog("任务与费用")}>
+          <ListChecks /><span>任务与费用</span>
         </button>
         <button title="本地剪辑" onClick={() => setDialog("本地剪辑")}>
           <Film />
@@ -542,6 +832,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 onClick={() => setDialog("模型与密钥")}
               >{useLLM ? "文本模型" : "本地规划"}</button>
             </div>
+            {p.director_task && <TaskBadge task={p.director_task} open={() => setDialog("任务与费用")} armed={p.auto_delivery?.enabled}/>}
             <div className="vs-chat">
               <div className="vs-salute">
                 <Sparkles size={19} />
@@ -560,7 +851,10 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 <summary>项目记忆 · {p.memory?.length || 0}</summary>
                 {p.memory?.map((item, i) => (
                   <div key={item}>
-                    <span>{item}</span>
+                    <span>{item}{p.memory_context?.[item] && <small className="pr-memory-source">
+                      {p.memory_context[item].scene_indexes.length ? "按镜头" : "全片"} · 用户记录 v{p.memory_context[item].revision}
+                      {!!p.memory_context[item].forbidden?.length && " · 禁用" + p.memory_context[item].forbidden?.map(label).join("、")}
+                    </small>}</span>
                     <button
                       title="移除此条记忆"
                       aria-label={"移除第" + (i + 1) + "条记忆"}
@@ -574,6 +868,9 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 <button disabled={disabled} onClick={() => setDraft("记住：")}>
                   ＋ 记下创作要求
                 </button>
+                {!!scenes.length && <button disabled={disabled} onClick={() => setDraft("记住：第" + scenes.join("、") + "镜：")}>
+                  ＋ 记住所选镜头要求
+                </button>}
               </details>
               {p.history.map((line, i) => (
                 <div className={"vs-line vs-chat-" + line.role} key={i}>
@@ -604,7 +901,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                           .join(" · ") || "调度中…"
                       : p.run.detail}
                   </p>
-                  {!busy && p.review && <p>{p.review.advice}</p>}
+                  {!busy && p.review && p.review.advice !== p.run.detail && <p>{p.review.advice}</p>}
                   {!busy && !!p.review?.total_warnings && (
                     <details>
                       <summary>发现 {p.review.total_warnings} 条制作建议</summary>
@@ -613,11 +910,25 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                       ))}
                     </details>
                   )}
-                  {["paused", "failed"].includes(p.run.status) && (
-                    <button disabled={disabled} onClick={() => service("resume")}>
-                      <RefreshCw />
-                      继续剩余步骤
-                    </button>
+                  <RetryActions project={p} label={label} disabled={disabled} retry={previewRetry}/>
+                  {["paused", "failed"].includes(p.run.status) && !!p.run.pending.length && (
+                    <div className="pr-row">
+                      <button disabled={disabled} onClick={() => service("resume")}>
+                        <RefreshCw />继续剩余步骤
+                      </button>
+                      {p.run.pending.length > 1 && <button disabled={disabled}
+                        onClick={() => perform(() => previewRemaining(p.revision, undefined, "next"))}>
+                        <Play />预览下一步
+                      </button>}
+                      {canResumeShots && <button disabled={disabled}
+                        onClick={() => perform(() => previewRemaining(p.revision, undefined, undefined, scenes))}>
+                        <Play />只继续选中镜头 · {scenes.length} 镜
+                      </button>}
+                      {canResumeNodes && <button disabled={disabled}
+                        onClick={() => perform(() => previewRemaining(p.revision, undefined, undefined, scenes.length ? scenes : undefined, selected))}>
+                        <Play />只继续所选 {selected.length} 步 · {scenes.length ? scenes.length + " 镜" : "待办镜头"}
+                      </button>}
+                    </div>
                   )}
                 </div>
               )}
@@ -658,7 +969,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   rows={3}
                   value={draft}
                   placeholder={
-                    scenes.length ? "例如，调整选中镜头的运镜" : "给导演发送指令，或说「重跑选中步骤」"
+                    scenes.length ? "例如，只调试选中镜头的第 10、11 步" : "例如，运行到第 11 步，在第 5 步后暂停"
                   }
                   aria-label="给导演发送指令"
                   onChange={(e) => setDraft(e.target.value)}
@@ -722,6 +1033,9 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
             <button className="vs-timeline" onClick={() => openCanvas()}>
               <Workflow size={14} />素材画布
             </button>
+            <button className="vs-timeline" onClick={() => shotList.length ? openEdit() : openAssembly()}>
+              <Scissors size={14} />剪辑台
+            </button>
             <span>
               {done} / {steps.length} 完成{hasDrafts && "（含样稿）"}
             </span>
@@ -734,7 +1048,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
               </span>
             )}
             {!!shotList.length && (
-              <button className="vs-timeline" onClick={() => setDialog("镜头素材")}>
+              <button className="vs-timeline" onClick={() => openMedia()}>
                 <Images size={14} />
                 镜头素材
               </button>
@@ -748,6 +1062,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           </div>
           <Canvas
             projectId={p.id}
+            project={p}
             definition={steps}
             selected={selected}
             focus={focus}
@@ -763,7 +1078,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           />
           <ShotStrip
             scenes={shotList}
-            designs={p.shot_design}
+            project={p}
             selected={scenes}
             onChange={(ids) => {
               setScenes(ids)
@@ -786,15 +1101,13 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 const result = await call<Project>(path + "/edit/" + key, { revision: p.revision, value })
                 update(result)
               }}
-              onTrace={(revision) =>
-                perform(async () => {
-                  setTrace(await call<Trace>(path + "/trace/" + revision))
-                  setDialog("步骤调试")
-                })
-              }
+              onTrace={openTrace}
               onRun={(id) => inspect(makePlan([id]))}
               onVideo={catalog.video ? () => setDialog("视频规格") : undefined}
-              onTakes={() => setDialog("镜头素材")}
+              onTakes={() => openMedia()}
+              onReviewShot={i => openMedia(i, focus === "voiceover" ? "voice" : focus === "video_integration" ? "movie" :
+                ["video_generation", "quality_check"].includes(focus) ? "video" : undefined)}
+              onTask={() => setDialog("任务与费用")}
             />
           </div>
         )}
@@ -804,7 +1117,8 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
         onOpenChange={(open) => {
           if (!open) {
             setCardAction(undefined)
-            setDialog(adjustingLimit ? "执行预览" : "")
+            setDialog(adjustingLimit ? "执行预览" : trialBack)
+            showTrial(undefined)
             setError("")
           }
         }}
@@ -813,7 +1127,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           className="vs-modal sm:max-w-[610px]"
           style={
             dialog === "素材画布" ? { width: "min(96vw, 1240px)", maxWidth: "1240px" } :
-            ["分镜与时间线", "素材库", "镜头素材", "版本对比", "步骤调试"].includes(dialog)
+            ["分镜与时间线", "素材库", "镜头素材", "版本对比", "步骤调试", "任务与费用", "执行轮次", "离线试跑", "多轨剪辑", "批量匹配候选短片", "用候选短片建分镜"].includes(dialog)
               ? { width: "min(94vw,920px)", maxWidth: "920px" }
               : undefined
           }
@@ -821,6 +1135,61 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           <DialogTitle>{dialog}</DialogTitle>
           <DialogDescription className="sr-only">视频项目的{dialog}</DialogDescription>
           {issues}
+          <Suspense fallback={<span role="status">正在打开{dialog}…</span>}>
+          {dialog === "离线试跑" && offlineTrial && <PlanTrialView report={offlineTrial.report} project={p} label={label}
+            order={steps.map(s => s.id)} backLabel={trialBack || "工作台"}
+            back={() => {setDialog(trialBack); showTrial(undefined)}}/>}
+          {dialog === "执行轮次" && round && <div className="pr-panel">
+            {p.director_task?.id === round.task_id && p.revision === round.revision
+              ? <TaskRounds task={p.director_task} label={label} initial={round.number} inspectTrace={openTrace}
+                  disabled={disabled} tryRound={tryRound}/>
+              : <p>项目已更新，请重新选择执行轮次。</p>}
+            <div className="pr-row"><button className="vs-secondary" onClick={() => setDialog("任务与费用")}>
+              查看任务进度
+            </button></div>
+          </div>}
+          {dialog === "任务与费用" && <TaskPanel project={p} disabled={disabled} label={label} inspectTrace={openTrace}
+            retry={previewRetry} tryRound={tryRound}
+            autoDelivery={() => p.auto_delivery && reviewDelivery(p.auto_delivery)}
+            checkFiles={checkFiles} checkPackage={checkPackage}
+            openShot={openMedia} openEdit={openEdit} resume={() => perform(() => previewRemaining(p.revision))} onImport={importCandidates}
+            match={target => perform(() => matchCandidates(p.revision, target))}
+            recheck={ids => inspect({...makePlan(["quality_check"]), scene_indexes: ids, use_llm: false})}
+            execute={(url, data) => perform(async () => update(await call<Project>(path + url, data, undefined, catalog.models_revision)))} />}
+          {dialog === "成片交付包" && deliveryReport && <DeliveryPackage project={p} disabled={disabled}
+            report={deliveryReport} recheck={checkPackage} files={checkFiles} perform={perform}
+            review={() => openMedia(undefined,"movie")} edit={() => shotList.length ? openEdit() : openAssembly()}
+            task={() => setDialog("任务与费用")}/>}
+          {dialog === "自动交付" && permission && (p.auto_delivery?.receipt === permission.receipt ?
+            <DeliveryPermission project={p} disabled={disabled} label={label} back={() => setDialog("任务与费用")}
+              confirm={() => perform(async () => {
+                update(await call<Project>(path + "/auto-delivery", {
+                  revision:p.revision, enabled:!permission.enabled, receipt:permission.receipt,
+                }))
+                setDialog("任务与费用")
+              })}/> :
+            <div className="pr-panel">
+              <p>任务已变化，请重新核对自动交付范围。</p>
+              <button className="vs-secondary" onClick={() => setDialog("任务与费用")}>查看任务进度</button>
+            </div>)}
+          {dialog === "用候选短片建分镜" && <AssemblyDesk project={p} initial={assembly} disabled={disabled}
+            onImport={importCandidates} accept={acceptAssembly}/>}
+          {dialog === "批量匹配候选短片" && matches && <MatchPreview project={p} matches={matches}
+            disabled={disabled} apply={adoptMatches} update={setMatches}/>}
+          {dialog === "采用素材短片" && adoption && <ClipAdoption project={p} clipId={adoption.clip_id} initial={adoption}
+            disabled={disabled} update={(next, scene) => {update(next); setDraft(""); setScenes([scene]); setDialog("")}}
+            resume={p.director_task?.deliverable === "mp4" && p.run?.status === "paused" && p.run.pending.length
+              ? next => perform(() => previewRemaining(next.revision)) : undefined}
+            follow={adoption.delivery ? next => perform(() => previewRemaining(next.revision, adoption.delivery))
+              : showManifest ? next => prepareCut(next, "mock") : undefined} />}
+          {dialog === "多轨剪辑" && <EditDesk project={p} disabled={disabled} update={update} proposal={editProposal}
+            selection={scenes} rehearsal={rehearsal}
+            resume={p.run && ["paused","failed"].includes(p.run.status) && (p.run.pending.includes("timeline") ||
+              (p.director_task?.deliverable === "mp4" && p.run.pending.includes("video_integration")))
+              ? revision => perform(() => previewRemaining(revision)) : undefined}
+            onSaved={() => {if (editProposal) setDraft(""); draftCut(undefined)}}
+            importClips={() => openMedia()} preview={(mode, next, delivery) => delivery
+              ? perform(() => previewRemaining(next.revision, delivery)) : prepareCut(next, mode)}/>}
           {(dialog === "模型与密钥" || adjustingLimit) && (
             <ModelSettings
               canConfigure={catalog.can_configure}
@@ -858,6 +1227,8 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           {dialog === "步骤调试" && trace && (
             <StepTrace
               data={trace}
+              project={p}
+              update={next => {update(next); setDialog("")}}
               label={label}
               disabled={disabled}
               retry={() =>
@@ -876,30 +1247,31 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           {dialog === "镜头素材" && (
             <ShotMedia
               project={p}
+              checkPackage={checkPackage}
+              openEdit={openEdit}
               video={catalog.video}
+              inspectCandidate={(scene_index, clip_id) => perform(async () => {
+                const draft = await call<Adoption>(path + "/asset-clips/adopt/preview",
+                  {revision:p.revision, scene_index, clip_id, offset:0})
+                propose(draft)
+                requestManifest(false)
+                setDialog("采用素材短片")
+              })}
+              checkShot={i => inspect({...makePlan(["quality_check"]), scene_indexes:[i], use_llm:false})}
+              speakShot={i => inspect({...makePlan(["voiceover"]), scene_indexes:[i], local_speech:true, use_llm:false})}
               onVideo={(id) => { setScenes([id]); setDialog("视频规格") }}
               disabled={disabled}
               initialShot={scenes[0]}
-              update={update}
+              section={mediaSection}
+              update={next => {
+                update(next)
+                if (p.auto_delivery?.enabled && next.run?.status === "running") setDialog("任务与费用")
+              }}
               previewFrames={(ids) => inspect({
                 ...makePlan(["asset_binding", "generate_ref_images"]),
                 scene_indexes: ids, reuse_valid: true, use_llm: false, real_images: false, real_video: false,
               })}
-              exportPlan={(export_mode) =>
-                inspect({
-                  ...makePlan([
-                    "quality_check",
-                    "voiceover",
-                    "subtitles",
-                    "timeline",
-                    "video_integration",
-                    "asset_management",
-                  ]),
-                  export_mode,
-                  reuse_valid: true,
-                  scene_indexes: [],
-                })
-              }
+              exportPlan={mode => prepareCut(p, mode, true)}
             />
           )}
           {dialog === "视频规格" && catalog.video && <VideoSettings project={p} catalog={catalog.video}
@@ -915,6 +1287,8 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
             disabled={disabled} onUpdate={update} projects={catalog.projects} initial={initialAsset} action={cardAction} design={initialDesign} onCanvas={openCanvas}
             rebind={(ids) => inspect({ ...makePlan(["asset_binding"]), scene_indexes: ids, use_llm: false })} />}
           {dialog === "素材画布" && <AssetCanvas project={p} modelsRevision={catalog.models_revision} video={catalog.video}
+            onImport={importCandidates} match={() => p.outputs.storyboard
+              ? perform(() => matchCandidates(p.revision, "missing")) : openAssembly()}
             disabled={disabled} add={placed} request={canvasRequest} useLLM={useLLM} update={update} library={() => openLibrary()}
             write={(ids, instruction) => inspect({
               ...makePlan(upstream(steps, "story_gen")), source_assets: ids, instruction, scene_indexes: [],
@@ -948,6 +1322,33 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           {dialog === "执行预览" && preview && (
             <>
               {preview.plan.reply && <p className="vs-reply">{preview.plan.reply}</p>}
+              {batch && <div className="vs-reply vs-batch">
+                <div className="pr-row">
+                  <strong>本轮只继续第 {batch.join("、")} 镜</strong>
+                  <button className="vc-link" disabled={disabled}
+                    onClick={() => perform(() => previewRemaining(p.revision))}>预览全部剩余步骤</button>
+                </div>
+                {preview.plan.resume_nodes && <b>仅执行所选步骤 · {preview.plan.resume_nodes.map(label).join("、")}</b>}
+                <small>沿用原任务设置。其他镜头和全片步骤留待继续，本轮不合成成片。</small>
+              </div>}
+              {preview.delivery && <p className="vs-text-plan">保存文案后预览 · {deliveryLabel(preview.delivery)}</p>}
+              {preview.timeline_warning && preview.scopes.timeline && <p className="pr-warning">
+                {preview.timeline_warning}。已将时间线列入本轮更新范围。
+              </p>}
+              {preview.return_to && <p className="vs-reply">完成后返回原「{preview.return_to}」任务。保留原有预算与审片要求，继续前会重新预览。</p>}
+              {preview.replaces_run && <div className="pr-warning" role="status">
+                <strong>开始新计划会替换原「{preview.replaces_run.label}」任务</strong>
+                <p>原任务还有{preview.replaces_run.pending.map(label).join("、")}。切换后可从历史查看原记录。</p>
+                <button className="vs-secondary" disabled={disabled}
+                  onClick={() => perform(() => previewRemaining(p.revision))}>返回原任务预览</button>
+              </div>}
+              <GoalPreview key={JSON.stringify(preview.plan.goal_limits)} preview={preview} inspect={inspect}
+                label={label} disabled={pending} markDirty={setUnapplied} />
+              {preview.retry_voice && preview.retry_revision && <VoiceRetry
+                key={JSON.stringify([preview.retry_revision, preview.plan.changes])}
+                voice={preview.retry_voice} initial={preview.plan.changes?.[0]?.value ?? preview.retry_voice.text}
+                disabled={pending} markDirty={setUnapplied} preview={line => previewRetry(preview.retry_revision!, line)}
+                upload={() => openMedia(preview.retry_voice!.scene_index, "voice")}/>}
               {!!preview.plan.source_assets?.length && <div className="vs-text-plan">
                 <strong>画布创作 · {preview.plan.source_assets.length} 项素材</strong>
                 <p>{preview.plan.source_assets.map((id) => {
@@ -974,7 +1375,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   </details>}
                 </div>
               )}
-              {!!keptDrafts.length && (videoOnly ?
+              {!!keptDrafts.length && (videoOnly || batch ?
                 <small className="ms-caution">沿用本地样稿。本次不重写分镜。</small> :
                 <div className="vs-text-plan" data-local="true">
                   <strong>本次不会重写以下本地样稿</strong>
@@ -1009,7 +1410,11 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 {preview.plan.real_images ? "真实" : "模拟"} {preview.images} 张图 ·{" "}
                 {preview.plan.real_video ? "真实" : "模拟"} {preview.videos} 段视频
               </div>
-              {videoOnly && <SavedFrameReview key={p.revision} project={p} preview={preview} disabled={disabled}
+              {!!Object.keys(later).length && preview.plan.pause_after && <p className="vs-reply">
+                本轮在「{label(preview.plan.pause_after)}」后暂停。后续 {Object.keys(later).length} 步保留在原任务中，
+                断点后的媒体不会提前提交或预占额度，继续时重新核对。
+              </p>}
+              {videoOnly && !preview.retry_revision && <SavedFrameReview key={p.revision} project={p} preview={preview} disabled={disabled}
                 review={(ids) => perform(async () => {
                   const next = await call<Project>(path + "/frames/review", { revision: p.revision, scene_indexes: ids })
                   update(next)
@@ -1036,28 +1441,28 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                     "。导出 MP4 前请在「镜头素材」导入背景音乐。"}
                 </p>
               )}
-              {preview.plan.nodes.includes("voiceover") && preview.plan.settings.voiceover && (
+              {preview.plan.nodes.includes("voiceover") && preview.plan.settings.voiceover && (!batch || preview.scopes.voiceover) && (
                 <label>
                   <input
                     type="checkbox"
                     checked={!!(pendingPlan ?? preview.plan).local_speech}
-                    disabled={pending}
+                    disabled={pending || !!batch || !!preview.goal?.require_voice_review || !!preview.retry_revision}
                     onChange={(e) => inspect({ ...preview.plan, local_speech: e.target.checked })}
                   />{" "}
                   使用本机语音包生成 WAV，在「分镜与时间线」中试听
                 </label>
               )}
-              {preview.plan.nodes.includes("generate_ref_images") && (catalog.can_configure || !!catalog.media?.images) && (
+              {!preview.retry_revision && !batch && preview.plan.nodes.includes("generate_ref_images") && (catalog.can_configure || !!catalog.media?.images) && (
                 <div className="ms-preview-limit">
                   {catalog.media?.images ? (
                     <label>
                       <input
                         type="checkbox"
                         checked={!!(pendingPlan ?? preview.plan).real_images}
-                        disabled={pending}
+                        disabled={pending || (!!preview.plan.resume_id && !p.run?.plan.real_images)}
                         onChange={(e) => inspect({ ...preview.plan, real_images: e.target.checked })}
                       />{" "}
-                      本次使用真实生图（上限 {catalog.media.images} 张）
+                      {later.generate_ref_images ? "断点后预览真实生图" : "本次使用真实生图"}（上限 {catalog.media.images} 张）
                     </label>
                   ) : <span>真实生图已关闭</span>}
                   {catalog.can_configure && (
@@ -1068,15 +1473,15 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 </div>
               )}
               {!videoOnly && videoOptions}
-              {!catalog.video && !!catalog.media?.videos && preview.plan.nodes.includes("video_generation") && (
+              {!preview.retry_revision && !batch && !catalog.video && !!catalog.media?.videos && preview.plan.nodes.includes("video_generation") && (
                 <label>
                   <input
                     type="checkbox"
                     checked={!!(pendingPlan ?? preview.plan).real_video}
-                    disabled={pending}
+                    disabled={pending || (!!preview.plan.resume_id && !p.run?.plan.real_video)}
                     onChange={(e) => inspect({ ...preview.plan, real_video: e.target.checked })}
                   />{" "}
-                  本次使用真实视频生成（上限 {catalog.media.videos} 段）
+                  {later.video_generation ? "断点后预览真实视频费用" : "本次使用真实视频生成"}（上限 {catalog.media.videos} 段）
                 </label>
               )}
               {preview.real_media && (
@@ -1084,19 +1489,19 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   将向已配置的供应商发送提示词和相关参考图，可能产生费用。若上次任务中断，请先核对供应商记录，避免重复提交。
                 </p>
               )}
-              {preview.plan.nodes.includes("video_integration") && (
+              {!batch && preview.plan.nodes.includes("video_integration") && (
                 <label className="vs-field">
                   成片交付
                   <select
                     value={preview.plan.export_mode || "mock"}
-                    disabled={pending}
+                    disabled={pending || !!preview.retry_revision || !!(preview.plan.resume_id && preview.goal)}
                     onChange={(e) =>
                       inspect({ ...preview.plan, export_mode: e.target.value as Plan["export_mode"] })
                     }
                   >
                     <option value="mock">剪辑清单（无需实际视频）</option>
-                    <option value="source" disabled={["music", "silent"].includes(preview.plan.settings.audio_mode || "")}>
-                      导出 MP4 · 保留原声
+                    <option value="source" disabled={!!preview.mix?.narration || ["music", "silent"].includes(preview.plan.settings.audio_mode || "")}>
+                      {preview.mix ? "导出 MP4 · 按混音交付（无旁白）" : "导出 MP4 · 保留原声"}
                     </option>
                     <option value="music" disabled={preview.plan.settings.audio_mode !== "music"}>
                       导出 MP4 · 仅背景音乐
@@ -1104,13 +1509,17 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                     <option value="silent" disabled={preview.plan.settings.audio_mode !== "silent"}>
                       导出 MP4 · 静音
                     </option>
-                    <option value="narration" disabled={!preview.plan.settings.voiceover}>
-                      导出 MP4 · 使用离线配音
+                    <option value="narration" disabled={!preview.plan.settings.voiceover || preview.mix?.narration === 0}>
+                      {preview.mix ? "导出 MP4 · 按混音交付（含旁白）" : "导出 MP4 · 使用离线配音"}
                     </option>
                   </select>
                 </label>
               )}
-              {preview.plan.export_mode && preview.plan.export_mode !== "mock" && (
+              {preview.mix && <div className="vs-reply">
+                剪辑台混音 · 原声 {preview.mix.source}% · 旁白 {preview.mix.narration}% · 配乐 {preview.mix.music}%
+                {!!(preview.mix.duck && preview.mix.music && preview.mix.narration) && " · 旁白时压低配乐"}
+              </div>}
+              {!batch && preview.plan.export_mode && preview.plan.export_mode !== "mock" && (
                 <>
                   {catalog.video && <ExportControls plan={pendingPlan ?? preview.plan} inspect={inspect} busy={disabled} />}
                   <p className="vs-reply">按时间线在本地合成。完成后在「镜头素材」中下载 MP4 和字幕。</p>
@@ -1123,14 +1532,14 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   原图保留在版本历史中。
                 </p>
               )}
-              {!!preview.plan.nodes.length && !preview.plan.tail_only && !preview.plan.source_assets?.length && (
+              {!!preview.plan.nodes.length && !batch && !preview.plan.tail_only && !preview.plan.source_assets?.length && !preview.retry_revision && (
                 <label className="vs-resume">
                   <input
                     type="checkbox"
                     disabled={pending}
                     checked={!!(pendingPlan ?? preview.plan).reuse_valid}
                     onChange={(e) => {
-                      inspect({ ...preview.plan, pause_after: "", reuse_valid: e.target.checked,
+                      inspect({ ...preview.plan, reuse_valid: e.target.checked,
                         keep_existing_video: e.target.checked && !!preview.plan.keep_existing_video })
                     }}
                   />{" "}
@@ -1138,7 +1547,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                 </label>
               )}
               <PreviewImpact preview={preview} label={label} />
-              {preview.plan.nodes.length > 0 && !preview.plan.source_assets?.length && (
+              {preview.plan.nodes.length > 0 && !batch && !preview.plan.source_assets?.length && !preview.retry_revision && (
                 <details className="vs-instruction">
                   <summary>本次调试指令{preview.plan.instruction ? " · 已填写" : ""}</summary>
                   <label className="vs-field">
@@ -1159,16 +1568,17 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
               )}
               {!!preview.plan.nodes.length && (
                 <div className="vs-plan">
-                  {preview.plan.nodes.map((key) => (
-                    <div key={key}>
-                      <Check size={14} />
+                  {previewRows.map((key) => (
+                    <div key={key} data-later={!!later[key] || !!held[key] && !preview.scopes[key]}>
+                      {later[key] || held[key] && !preview.scopes[key] ? <Clock3 size={14}/> : <Check size={14} />}
                       <div>
                         <b>{label(key)}</b>
                         {preview.models?.[key] && <small className="ms-usage">{preview.models[key]}</small>}
+                        {!!held[key]?.[0] && <small className="ms-usage">留待继续 · 第 {held[key].join("、")} 镜</small>}
                       </div>
                       <span>
-                        {!preview.scopes[key]
-                          ? preview.reused[key]
+                        {later[key] ? "断点后" : preview.goal?.deferred[key] && !preview.scopes[key] ? "等待输入" : !preview.scopes[key]
+                          ? held[key] ? "留待继续" : preview.reused[key]
                             ? "复用已有版本"
                             : "无需执行"
                           : preview.scopes[key][0] === 0
@@ -1186,18 +1596,26 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   {e}
                 </p>
               ))}
-              {preview.errors.some((e) => e.includes("需要先完成")) && !preview.plan.changes?.length && (
+              <TrialUpstream preview={preview} label={label} disabled={disabled || unapplied}
+                onFill={() => tryPlan(preview, true)}/>
+              {!!p.review.stale_references?.length && preview.plan.nodes.includes("timeline") && (
+                <button className="vs-secondary" disabled={disabled} onClick={openEdit}>核对剪辑引用</button>
+              )}
+              {!!Object.keys(preview.missing_inputs ?? {}).length && !preview.plan.changes?.length &&
+                !preview.retry_revision && !preview.plan.resume_id && (
                 <button
                   className="vs-secondary"
                   onClick={() => {
-                    const full = [...new Set(preview.plan.nodes.flatMap((key) => upstream(steps, key)))]
+                    const blocked = preview.plan.goal?.allow_gaps ? ["generate_ref_images","video_generation"]
+                      : preview.plan.goal?.forbidden
+                    const full = [...new Set(preview.plan.nodes.flatMap((key) => upstream(steps, key, blocked)))]
                     inspect({ ...preview.plan, nodes: full, reuse_valid: true, pause_after: "" })
                   }}
                 >
                   查看包含上游的计划
                 </button>
               )}
-              {Object.keys(preview.scopes).length > 1 && (
+              {(previewSteps.length > 1 || !!preview.plan.pause_after) && (
                 <label className="vs-field">
                   执行断点
                   <select
@@ -1206,7 +1624,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                     onChange={(e) => inspect({ ...preview.plan, pause_after: e.target.value })}
                   >
                     <option value="">运行至本次计划结束</option>
-                    {Object.keys(preview.scopes)
+                    {previewSteps
                       .slice(0, -1)
                       .map((key) => (
                         <option value={key} key={key}>
@@ -1216,41 +1634,59 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
                   </select>
                 </label>
               )}
-              <div className="vs-foot">
+              <div className="vs-foot vs-execution-actions">
                 <span>
                   {preview.real_media
-                    ? preview.plan.real_video && preview.video_plan ? "视频预估 " + money(preview.video_plan.estimated_fen)
+                    ? preview.plan.real_video && preview.videos && preview.video_plan ? "视频预估 " + money(preview.video_plan.estimated_fen)
                       + (preview.plan.real_images ? " · 图片另计" : "") : "本次含付费媒体任务"
                     : Object.keys(preview.models || {}).length
                       ? "所列模型会执行真实请求，可能计费"
-                      : preview.plan.export_mode && preview.plan.export_mode !== "mock"
+                      : preview.plan.export_mode && preview.plan.export_mode !== "mock" && !!preview.scopes.video_integration
                         ? "本地渲染 · 无外部生成请求"
                         : "本次执行不调用外部模型"}
                 </span>
+                {!!Object.keys(preview.scopes).length && <button type="button" className="vs-secondary"
+                  disabled={disabled || unapplied || !(preview.trial_available ?? !preview.errors.length)}
+                  title="用本地模板和模拟媒体检查本轮输入输出，不保存项目，不扣生成额度"
+                  onClick={() => tryPlan(preview)}>
+                  <FlaskConical size={15}/>离线试跑
+                </button>}
                 <button
                   className="vs-primary"
                   disabled={
                     disabled ||
                     (!!preview.models_revision && preview.models_revision !== catalog.models_revision) ||
                     !!preview.errors.length || (preview.real_media && !preview.confirmation) ||
-                    (!Object.keys(preview.scopes).length && !preview.plan.changes?.length && !preview.plan.configure_frames)
+                    unapplied ||
+                    (!Object.keys(preview.scopes).length && !preview.plan.changes?.length && !preview.plan.configure_frames &&
+                      (!preview.goal?.blockers.length || !!preview.plan.resume_id))
                   }
-                  onClick={() => perform(() => run(preview.plan, preview.confirmation, preview.models_revision))}
+                  onClick={() => perform(() => run(preview.plan, preview.confirmation, preview.models_revision, preview.delivery))}
                 >
                   <Play size={15} />
-                  {preview.plan.configure_frames ? "保存参考帧设置" : preview.real_media
+                  {preview.delivery ? (preview.delivery.deliverable === "manifest" ? "保存文案并预览剪辑清单" : "保存文案并预览 MP4 交付")
+                    : preview.plan.configure_frames ? "保存参考帧设置" : preview.real_media
                     ? "确认并提交付费任务"
                     : Object.keys(preview.scopes).length
                       ? "开始执行"
                       : preview.plan.changes?.length
                         ? "保存改动"
-                        : "没有待执行步骤"}
+                        : preview.goal?.blockers.length ? preview.plan.resume_id ? "仍需补齐输入" : "保存等待任务" : "没有待执行步骤"}
                 </button>
               </div>
             </>
           )}
           {dialog === "版本历史" && (
             <>
+              <ProjectFiles project={p} disabled={disabled} report={fileAudit} setReport={setFileAudit}
+                perform={perform} repaired={async next => {
+                  update(next)
+                  setVersions(await call<Version[]>(path + "/versions"))
+                }} opened={async next => {
+                cache.setQueryData(["studio-project", next.id], next)
+                await cache.invalidateQueries({ queryKey: ["studio"], exact: true })
+                onProject(next.id)
+              }} />
               <div className="vs-history">
                 {versions.map((v) => (
                   <div key={v.revision}>
@@ -1312,6 +1748,7 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
               }}
             />
           )}
+          </Suspense>
         </DialogContent>
       </Dialog>
     </main>

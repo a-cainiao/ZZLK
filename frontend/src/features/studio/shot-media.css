@@ -1,9 +1,14 @@
 .shot-media {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   font-size: 13px;
   color: #425473;
 }
+.shot-media [data-media]:focus-visible { outline: 2px solid var(--accent-studio); outline-offset: 2px; }
+.shot-media .vs-secondary:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+.shot-media .vs-secondary:focus-within { outline: 2px solid var(--accent-studio); }
+.shot-media .pr-preview audio { min-width: 0; }
 .shot-media .sm-head,
 .shot-media .vs-foot,
 .shot-media .sm-upload {
@@ -130,6 +135,15 @@
 }
 .sm-music-player span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .sm-music-player audio { width: min(100%, 360px); min-width: 0; height: 36px; }
+.sm-voice-version {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vs-line);
+  overflow-wrap: anywhere;
+}
+.sm-voice-version > button { justify-self: start; }
 @media (max-width: 670px) {
   .shot-media .sm-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -18,6 +18,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from settings import get_settings
+
+# Read .env before constructing the Studio singleton, its database, and its
+# preview signer. The mock launcher sets PYTHON_DOTENV_DISABLED before import.
+settings = get_settings()
+
 from api.local_edit import router as local_edit_router
 from api.studio import router as studio_router
 from graphs.graph import main_graph
@@ -28,7 +34,6 @@ from services.json_utils import to_plain_data
 from services.logging_utils import configure_logging, reset_run_id, set_run_id
 from services.object_storage import get_object_storage_service
 from services.storage import check_mysql, check_redis, persist_asset_items, persist_workflow_snapshot
-from settings import get_settings
 from workflow_labels import stage_label
 
 
@@ -46,7 +51,6 @@ class AssetRegisterRequest(BaseModel):
     uploaded_assets: list[AssetItem] = Field(default_factory=list)
 
 
-settings = get_settings()
 configure_logging(
     level=settings.logging.level,
     log_dir=settings.logging.dir,

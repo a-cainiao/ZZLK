@@ -187,7 +187,9 @@ export function VideoPreview({ preview, catalog, project, busy, pendingPlan, ins
   const plan = preview.plan
   const bill = preview.video_plan
   if (!bill) return null
-  const selected = plan.scene_indexes.length ? plan.scene_indexes : Array.from({ length: plan.settings.scene_count }, (_, i) => i + 1)
+  const deferred = preview.goal?.deferred.video_generation?.length || 0
+  const later = preview.after_pause?.video_generation?.length || 0
+  const selected = plan.resume_scenes ?? (plan.scene_indexes.length ? plan.scene_indexes : Array.from({ length: plan.settings.scene_count }, (_, i) => i + 1))
   const choice = (i: number) => plan.video_choices?.[i] || plan.video_choice || configuredChoice(catalog, plan.settings, i)
   const mixed = new Set(selected.map((id) => choiceLabel(catalog, choice(id)))).size > 1
   const overrides = !!plan.video_choice || !!Object.keys(plan.video_choices || {}).length
@@ -199,8 +201,8 @@ export function VideoPreview({ preview, catalog, project, busy, pendingPlan, ins
   return (
     <section className="vc-quote" aria-label="视频规格与费用" aria-busy={!!pendingPlan}>
       <div className="vc-heading">
-        <strong><CircleDollarSign size={17} />{plan.real_video ? "视频预估费用" : "按真实生成估算"}</strong>
-        <b aria-live="polite">{pendingPlan ? "核价中…" : money(bill.estimated_fen)}</b>
+        <strong><CircleDollarSign size={17} />{later ? "断点后核价" : deferred ? "参考帧通过后核价" : plan.real_video ? "视频预估费用" : "按真实生成估算"}</strong>
+        <b aria-live="polite">{pendingPlan ? "核价中…" : later ? later + " 段待继续" : deferred ? deferred + " 段待审图" : money(bill.estimated_fen)}</b>
       </div>
       <div className="vc-heading">
         <span>{bill.items.length} 段 · {extraSeconds > 0 ? "成片 " + bill.seconds + " 秒 · 生成 " + bill.request_seconds + " 秒" :
@@ -208,17 +210,17 @@ export function VideoPreview({ preview, catalog, project, busy, pendingPlan, ins
           {bill.budget_fen != null && " · 预算 " + money(bill.budget_fen)}</span>
         {!plan.real_video && <em>模拟不扣费</em>}
       </div>
-      <div className="vc-heading">
+      {!plan.resume_scenes && <div className="vc-heading">
         <span>{mixed ? "逐镜设置 · 调整仅对本次生效" : overrides ? "仅本次运行使用" : "沿用项目与镜头设置"}</span>
         {overrides && <button className="vc-link" disabled={busy} onClick={reset}><Undo2 size={13} />恢复默认</button>}
-      </div>
-      <VideoPicker catalog={catalog} value={choice(selected[0])} label="本次视频" disabled={busy} presets ratio={plan.settings.ratio}
+      </div>}
+      {!plan.resume_scenes && <VideoPicker catalog={catalog} value={choice(selected[0])} label="本次视频" disabled={busy} presets ratio={plan.settings.ratio}
         batch={{ choices: Object.fromEntries(selected.map((i) => [i, choice(i)])),
           onResize: (video_choices) => inspect({ ...plan, video_choice: null, video_choices }) }}
-        onChange={(video_choice) => inspect({ ...plan, video_choice, video_choices: {} })} />
+        onChange={(video_choice) => inspect({ ...plan, video_choice, video_choices: {} })} />}
       {!!shorts.length && <div className="vc-short">
         <label className="vc-check">
-          <input type="checkbox" checked={!!(pendingPlan ?? plan).pad_short_video} disabled={busy}
+          <input type="checkbox" checked={!!(pendingPlan ?? plan).pad_short_video} disabled={busy || !!plan.resume_scenes}
             onChange={(e) => inspect({ ...plan, pad_short_video: e.target.checked })} />
           短镜按 4 秒生成，合成时裁到原时长
         </label>
@@ -226,7 +228,7 @@ export function VideoPreview({ preview, catalog, project, busy, pendingPlan, ins
           {extraSeconds > 0 ? "本次多计费 " + extraSeconds + " 秒。" : "勾选后按 4 秒原片重新核价。"}
           合成只取开头，动作或尾帧可能被裁掉，请检查原片。</small>
       </div>}
-      {bill.items.length === 0 && plan.reuse_valid && <small>没有需要补做的视频。要重做同规格的片段，请取消下方「复用有效结果」。</small>}
+      {!later && !deferred && bill.items.length === 0 && plan.reuse_valid && <small>没有需要补做的视频。要重做同规格的片段，请取消下方「复用有效结果」。</small>}
       {bill.items.length > 0 && <details className="vc-lines" open={mixed || bill.items.length <= 3}>
         <summary>逐镜费用明细 · {bill.items.length} 段</summary>
         <div>
@@ -245,16 +247,16 @@ export function VideoPreview({ preview, catalog, project, busy, pendingPlan, ins
       {previous.length > 0 && <p className="ms-caution">第 {previous.map((s) => s.scene_index).join("、")} 镜已有原片。
         {plan.real_video ? "重新生成会再次计费，画面可能变化。" : "本次仅生成模拟占位。"}可在镜头素材切回旧版。</p>}
       {!plan.real_video && bill.issues.map((message, i) => <p key={i} className="ms-caution">{message}</p>)}
-      {plan.reuse_valid && <label className="vc-check">
+      {plan.reuse_valid && !plan.resume_scenes && <label className="vc-check">
         <input type="checkbox" checked={!!(pendingPlan ?? plan).keep_existing_video} disabled={busy}
-          onChange={(e) => inspect({ ...plan, keep_existing_video: e.target.checked, pause_after: "" })} />
+          onChange={(e) => inspect({ ...plan, keep_existing_video: e.target.checked })} />
         即使规格不同也保留已有有效片段
       </label>}
       <div className="ms-preview-limit">
         {limit > 0 ? <label>
-          <input type="checkbox" checked={!!(pendingPlan ?? plan).real_video} disabled={busy}
-            onChange={(e) => inspect({ ...plan, real_video: e.target.checked, pause_after: "" })} />{" "}
-          本次使用真实视频生成（上限 {limit} 段）
+          <input type="checkbox" checked={!!(pendingPlan ?? plan).real_video} disabled={busy || !!plan.resume_scenes || (!!plan.resume_id && !project.run?.plan.real_video)}
+            onChange={(e) => inspect({ ...plan, real_video: e.target.checked })} />{" "}
+          {later ? "断点后预览真实视频费用" : deferred ? "审图后预览真实视频费用" : "本次使用真实视频生成"}（上限 {limit} 段）
         </label> : <span>真实视频已关闭</span>}
         {settings && <button disabled={busy} onClick={settings}><Settings2 size={15} />调整视频上限</button>}
       </div>

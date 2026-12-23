@@ -97,6 +97,8 @@
 .vs-tools button,
 .vs-last button,
 .vs-primary,
+.vs-trial .vs-foot .vs-secondary,
+.vs-execution-actions .vs-secondary,
 .vs-foot a {
   display: inline-flex;
   align-items: center;
@@ -509,6 +511,33 @@
   color: #454384;
   border-radius: 10px;
 }
+.vs-batch .pr-row {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.vs-batch strong {
+  min-width: 0;
+}
+.vs-batch > b {
+  display: block;
+  margin: 4px 0;
+}
+.vs-execution-actions {
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  background: white;
+  box-shadow: 0 -1px var(--vs-line);
+  padding: 12px 0;
+}
+.vs-plan > div > div {
+  min-width: 0;
+}
+.vs-plan > div > span {
+  flex-shrink: 0;
+  max-width: 48%;
+  text-align: right;
+}
 .vs-foot,
 .vs-summary {
   justify-content: space-between;
@@ -545,6 +574,13 @@
 }
 .vs-plan svg {
   color: #554de7;
+}
+.vs-plan > div[data-later="true"] {
+  color: #62708a;
+  background: #f7f8fb;
+}
+.vs-plan > div[data-later="true"] svg {
+  color: currentColor;
 }
 .vs-plan span,
 .vs-history button {

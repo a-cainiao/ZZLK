@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from graphs.studio import ShotChange
-from agents.shot_scope import normalize, scene_indexes, target_clauses
+from agents.shot_scope import QUOTED, normalize, scene_indexes, target_clauses
 
 _FIELDS = {
     "旁白": "dialogue_or_voiceover", "配音文案": "dialogue_or_voiceover", "台词": "dialogue_or_voiceover",
@@ -19,6 +19,59 @@ _EDIT = re.compile(rf"(?P<field>{_FIELD})\s*{_ACTION}\s*{_TEXT}")
 _SCENE_EDIT = re.compile(rf"(?:镜头?|个分镜|分镜)\s*{_ACTION}\s*{_TEXT}")
 _CLEAR = re.compile(rf"(?:清空|移除|删掉|去掉|删除)\s*(?P<field>{_FIELD})")
 _NEGATIVE = re.compile(r"(?:不要|不许|别|不需要|无需|禁止|暂不|不再)(?:将|把|更改|修改|改|动|调整)?$")
+COPY_EDIT = re.compile(rf"(?:请帮我|请|帮我|再|然后)?(?:把|将)?第(\d{{1,2}})(?:个)?(?:镜头?|分镜)的?"
+                       rf"(字幕|旁白|台词|配音文案){_ACTION}引文")
+
+
+def delivery_edits(command: str, message: str, state: dict, included: list[int]) -> list[ShotChange]:
+    """Only combine unambiguous quoted replacements with a subsequent local delivery."""
+    if not COPY_EDIT.match(command):
+        return []
+    parts = [c for c in command.split("，") if not re.fullmatch(
+        r"保留原声|不重拍|不补拍|画面别动|画面不变|(?:禁止|不要|不)生成(?:图片和视频|视频|图片)", c)]
+    values = [m[0][1:-1].strip() for m in QUOTED.finditer(message)]
+    matches = [COPY_EDIT.fullmatch(c) for c in parts]
+    if (not all(matches) or len(values) != len(matches) or not all(values)
+            or sum(part.count("引文") for part in parts) != len(values)):
+        raise ValueError("请逐镜用引号写明字幕或旁白，其他修改请分开预览。尚未修改项目")
+    changes = {}
+    for match, value in zip(matches, values):
+        i, field = int(match[1]), _FIELDS[match[2]]
+        if i not in included or i not in state["valid"].get("storyboard", []):
+            raise ValueError(f"第 {i} 镜缺少有效分镜或未用于本次剪辑，请先核对镜头范围")
+        if (i, field) in changes:
+            raise ValueError(f"第 {i} 镜有重复的{match[2]}要求，请保留一个版本")
+        changes[i, field] = ShotChange(scene_index=i, field=field, value=value)
+    return list(changes.values())
+
+
+def feedback_edits(note: str, state: dict, included: list[int]) -> list[ShotChange]:
+    """An acceptance note is data. Only explicit, quoted, in-scope text replacements are drafts."""
+    shots = {s["scene_index"]: s for s in state["outputs"].get("storyboard", [])}
+    task = state["director_task"]
+    result = []
+    for clause in target_clauses(note):
+        clause = clause.strip(" ，,。；;\n")
+        if not clause:
+            continue
+        normalized = normalize(clause)
+        if clause[-1] not in '”」』"’' or not re.fullmatch(rf"(?:请)?(?:把|将)?第\d{{1,2}}(?:个)?(?:镜头?|分镜)的?"
+                            rf"(?:字幕|旁白|台词|配音文案){_ACTION}引文", normalized):
+            return []
+        ids = scene_indexes(normalized)
+        changes = direct_edits(clause, ids, list(shots.values()))
+        if len(ids) != 1 or len(changes) != 1:
+            return []
+        change, i = changes[0], ids[0]
+        step = "subtitles" if change.field == "caption" else "voiceover"
+        if (change.field not in {"caption", "dialogue_or_voiceover"} or i not in included or
+                i not in task["authorized"].get(step, []) or i not in state["valid"].get("storyboard", []) or
+                (step == "voiceover" and task.get("export_mode") != "narration") or
+                any(c.field == change.field and c.scene_index == i for c in result)):
+            return []
+        if shots[i].get(change.field) != change.value:
+            result.append(change)
+    return result
 
 
 def _clean(m: re.Match) -> str:
@@ -66,7 +119,7 @@ def direct_edits(message: str, selected: list[int], storyboard: list[dict]) -> l
 
 def edit_goals(changes: list[ShotChange], message: str, blocked: set[str]) -> list[str]:
     fields = {x.field for x in changes}
-    if re.search("只改文字|只修改文字|不运行|别运行|不要重配|不重配|先不配音|不重新配音", message):
+    if re.search("只改文字|只修改文字|只保存|不运行|别运行|不要重配|不重配|(?:先不|暂不|不要|不重新)配音", message):
         return []
     tools = set()
     if fields & {"dialogue_or_voiceover", "sfx"}:

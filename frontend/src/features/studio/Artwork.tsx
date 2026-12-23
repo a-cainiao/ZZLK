@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { ImagePlus, LoaderCircle } from "lucide-react"
-import { call, referenceUrl, type ArtworkInput, type AssetCard, type Project } from "./client"
+import { call, referenceUrl, type ArtworkInput, type AssetCard, type Budgets, type Project } from "./client"
+import { AssetBudget } from "./AssetBudget"
 
 type Estimate = {
   prompt: string
@@ -11,6 +12,8 @@ type Estimate = {
   inputs?: ArtworkInput[]
   source_label: string
   confirmation: string
+  errors?: string[]
+  task_budget?: Budgets["goal"]
   models_revision: string
   revision: number
 }
@@ -160,14 +163,17 @@ export function Artwork({ project, card, modelsRevision, onUpdate, adopt, initia
             })}
           </div>}
           <pre>{estimate.prompt}</pre>
-          {expired ? <p>设置或项目已变化，请重新预览。</p> : estimate.confirmation ? (
-            <>
+          {expired ? <p>设置或项目已变化，请重新预览。</p> : <>
+            <AssetBudget kind="images" budget={estimate.task_budget} armed={project.auto_delivery?.enabled}/>
+            {!estimate.model && <small>真实生图未开启。需要生成时，请在「设置 → 图片与视频」中设置生图上限。</small>}
+            {estimate.errors?.map(message => <p className="ms-caution" key={message}>{message}</p>)}
+            {estimate.model && estimate.confirmation && !estimate.errors?.length && <>
               <p>{estimate.model} · 可能计费。仅保存候选图，分镜和已绑定的素材保持不变。</p>
               <button className="vs-primary" disabled={pending} onClick={() => request(true)}>
                 确认付费生成 1 张基准图
               </button>
-            </>
-          ) : <small>真实生图未开启。需要生成时，请在「设置 → 图片与视频」中设置生图上限。</small>}
+            </>}
+          </>}
           <button type="button" className="vs-secondary" disabled={pending} onClick={() => setEstimate(undefined)}>
             收起方案
           </button>

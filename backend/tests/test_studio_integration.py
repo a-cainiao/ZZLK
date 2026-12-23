@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import unittest
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -13,6 +14,24 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+
+def speech_fixture(cues, target):
+    """Exercise the WAV path on CI without relying on installed language packs."""
+    with wave.open(str(target), "wb") as wav:
+        wav.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x00\x08" * round(22050 * cues[-1]["end"]))
+    return target
+
+
+def checked_fixture(root, project, row, ratio, *, cuts=()):
+    """The small byte strings in HTTP routing tests are not decodable clips."""
+    from services.studio_edit import inspection_ranges, review_covers
+    rejected = row.get("review", {}).get("verdict") == "rejected"
+    visual = "人工通过" if review_covers(row, cuts) else "人工退回" if rejected else "未检查画面"
+    return dict(scene_index=row["scene_index"], version_id=row.get("version_id"),
+                passed=True, file_status="passed", ranges=inspection_ranges(row, cuts),
+                sha256=row.get("sha256"), visual_check=visual, warnings=[], checks=["离线检查"])
 
 
 class StudioIntegrationTests(unittest.TestCase):
@@ -98,11 +117,17 @@ class StudioIntegrationTests(unittest.TestCase):
         self.assertEqual(outputs["timeline"][-1]["end"], 15)
         patch_plan = self.plan("只重配第2镜的旁白，不改画面", original["revision"])["plan"]
         self.assertEqual(patch_plan["nodes"], ["voiceover"])
-        self.post("/run", patch_plan)
-        updated = self.wait_for_run()
+        self.assertTrue(patch_plan["local_speech"])
+        with patch("services.project_media.synthesize_narration", side_effect=speech_fixture) as synth:
+            self.post("/run", patch_plan)
+            updated = self.wait_for_run()
+            synth.assert_called_once()
+        self.assertEqual(updated["director_task"]["deliverable"], "audition")
+        self.assertEqual(updated["director_task"]["status"], "completed")
         for key in ("video_generation", "generate_ref_images", "quality_check"):
             self.assertEqual(updated["outputs"][key], outputs[key])
         old, new = outputs["voiceover"], updated["outputs"]["voiceover"]
+        self.assertTrue(new[1]["audio_url"].startswith("studio-speech://"))
         self.assertEqual([old[0], old[2]], [new[0], new[2]])
         self.assertNotEqual(old[1]["audio_url"], new[1]["audio_url"])
         self.assertEqual(updated["valid"]["subtitles"], [1, 3])
@@ -301,7 +326,7 @@ class StudioIntegrationTests(unittest.TestCase):
         def voice(cues, path):
             self.assertEqual(len(cues), 1)
             self.assertEqual(cues[0]["start"], 0)
-            path.write_bytes(b"MOCK_WAV")
+            speech_fixture(cues, path)
 
         self.post("/run", self.plan("先给所有镜头做字幕")["plan"])
         state = self.wait_for_run()
@@ -317,11 +342,16 @@ class StudioIntegrationTests(unittest.TestCase):
             take = self.wait_for_run()
         url = take["outputs"]["voiceover"][1]["audio_url"]
         self.assertTrue(url.startswith("studio-speech://"))
-        self.assertEqual(self.client.get(self.path + "/media/" + url.split("//")[1]).content, b"MOCK_WAV")
+        sound = self.client.get(self.path + "/media/" + url.split("//")[1]).content
+        self.assertEqual((sound[:4], sound[8:12]), (b"RIFF", b"WAVE"))
+        self.assertEqual(take["outputs"]["voiceover"][1]["file_bytes"], len(sound))
+        self.assertEqual(take["outputs"]["voiceover"][1]["content_seconds"], 5)
         self.assertEqual(self.client.get(self.path + "/subtitles.srt").status_code, 422)
         self.assertEqual(take["valid"]["subtitles"], [1,3])
 
     def test_shot_checkpoints_skip_completed_audio_and_resume_next_shot(self):
+        from services.project_media import voice_tracks
+        self.enterContext(patch("services.project_media.synthesize_narration", side_effect=speech_fixture))
         observed = []
 
         def speech(root, project, rows):
@@ -329,7 +359,7 @@ class StudioIntegrationTests(unittest.TestCase):
             observed.append(one["scene_index"])
             if observed == [1, 2]:
                 raise ValueError("模拟本机语音包故障")
-            one["audio_url"] = "studio-speech://example.wav"
+            voice_tracks(root, project, rows)
 
         plan = self.plan("为全部镜头离线配音")["plan"]
         with patch("tools.production.voice_tracks", side_effect=speech):
@@ -1005,7 +1035,8 @@ class StudioIntegrationTests(unittest.TestCase):
             self.assertEqual(kwargs["ratio"],"9:16")
             target.write_bytes(b"FAKE_OUTPUT")
             return {"duration_seconds":15, "subtitle_path":None}
-        with patch("services.project_media.render_local",side_effect=stand_in) as render:
+        with patch("tools.production.check_clip", checked_fixture), patch(
+                "services.project_media.render_local", side_effect=stand_in) as render:
             self.post("/run",plan)
             final = self.wait_for_run()
             render.assert_called_once()
@@ -1113,7 +1144,8 @@ class StudioIntegrationTests(unittest.TestCase):
             target.write_bytes(b"local output")
             return {"duration_seconds": 5}
 
-        with patch("services.project_media.render_local", side_effect=render) as renderer:
+        with patch("tools.production.check_clip", checked_fixture), patch(
+                "services.project_media.render_local", side_effect=render) as renderer:
             self.post("/run", plan)
             exported = self.wait_for_run()
             renderer.assert_called_once()
@@ -1156,6 +1188,7 @@ class StudioIntegrationTests(unittest.TestCase):
         self.assertIn("还缺第 1、3 镜", message["project"]["history"][-1]["content"])
 
     def test_trace_snapshot_is_scoped_and_survives_later_updates(self):
+        self.enterContext(patch("services.project_media.synthesize_narration", side_effect=speech_fixture))
         self.post("/run", self.plan("先给第2镜配音")["plan"])
         state = self.wait_for_run()
         entry = state["logs"][-1]

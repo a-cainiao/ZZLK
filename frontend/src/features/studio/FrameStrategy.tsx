@@ -108,7 +108,7 @@ export function FramePlan({ preview, disabled, inspect, projectId }: {
         <span>{configure ? (scoped ? "所选 " : "全片 ") + rows.length + " 镜 · 计划 " + total + " 张"
           : ids.size ? summary || "请检查输入" : gaps ? gaps + " 镜需核对跨镜一致性" : "使用已有参考图"}</span>
       </summary>
-      {!plan.tail_only && <div className="fp-settings">
+      {!plan.tail_only && !plan.resume_id && !preview.retry_revision && <div className="fp-settings">
         <label>
           项目默认
           <select aria-label="预览参考图模式" value={settings.frame_mode} disabled={disabled || scoped} onChange={(e) => {
@@ -129,12 +129,19 @@ export function FramePlan({ preview, disabled, inspect, projectId }: {
             <b>第 {row.scene_index} 镜</b>
             <span>{row.reuse_first_url ? "只补尾帧" : frameLabels[row.mode]} · {configure || ids.has(row.scene_index) ? row.count + " 张" : "已有"}
               <small>{row.reason}</small>
+              {row.recovered_from && row.reuse_first_url && <span className="fp-references">
+                <a href={referenceUrl(projectId, row.reuse_first_url.replace("studio-reference://", ""))}
+                  target="_blank" rel="noreferrer">
+                  <img src={referenceUrl(projectId, row.reuse_first_url.replace("studio-reference://", ""))} alt="已核对的首帧"/>
+                  查看沿用的首帧
+                </a>
+              </span>}
               <FrameAssets row={row} projectId={projectId} />
               {!!row.continuity_gaps?.length && (
                 <small className="fp-warning">缺少跨镜共用的基准图 · {row.continuity_gaps.join("、")}</small>
               )}
             </span>
-            {!plan.tail_only && <select aria-label={"第 " + row.scene_index + " 镜参考帧"} disabled={disabled}
+            {!plan.tail_only && !plan.resume_id && !preview.retry_revision && <select aria-label={"第 " + row.scene_index + " 镜参考帧"} disabled={disabled}
               value={settings.frame_overrides?.[row.scene_index] ?? ""}
               onChange={(e) => inspect({ ...plan, settings: { ...settings,
                 frame_overrides: frameOverride(settings.frame_overrides, row.scene_index, e.target.value) } })}>

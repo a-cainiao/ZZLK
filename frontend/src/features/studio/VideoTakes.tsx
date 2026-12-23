@@ -1,11 +1,16 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Check, Download, Film } from "lucide-react"
 import { apiBase, call, type VideoCatalog, type VideoTake } from "./client"
 import { choiceLabel, money } from "./VideoControls"
 
-export function ClipPlayer({ project, url, uhd, label }: {
-  project: string; url: string; uhd?: boolean; label: string
+export function ClipPlayer({ project, url, uhd, label, samples: checked, ranges }: {
+  project: string; url: string; uhd?: boolean; label: string; samples?: number[]; ranges?: [number, number][]
 }) {
+  const video = useRef<HTMLVideoElement>(null)
+  const samples = checked?.length ? checked : ranges?.flatMap(([a, b]) =>
+    [.05, .5, .95].map(t => Number((a + (b - a) * t).toFixed(3))))
+  const [range, selectRange] = useState(0)
+  const active = range * 3 < (samples?.length || 0) ? range : 0
   const [copy, setCopy] = useState("")
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -26,8 +31,18 @@ export function ClipPlayer({ project, url, uhd, label }: {
     }
   }
   return <div className="vc-player">
-    <video controls preload="metadata" aria-label={label} onError={() => setFailed(true)}
+    <video ref={video} controls preload="metadata" aria-label={label} onError={() => setFailed(true)}
       src={apiBase + path + "/media/" + (copy || key)} />
+    {!!samples?.length && <div className="pr-row">
+      {ranges && ranges.length > 1 && <select aria-label="原片抽看区间" value={active} onChange={e => selectRange(+e.target.value)}>
+        {ranges.map(([start, end], i) => <option key={i} value={i} disabled={i * 3 >= samples.length}>
+          原片 {start}–{end} 秒
+        </option>)}
+      </select>}
+      {samples.slice(active * 3, active * 3 + 3).map((t,i) =>
+      <button className="vc-link" key={i} onClick={() => {
+        if (video.current) {video.current.pause(); video.current.currentTime = t}
+      }}>{["起幅","中段","落幅"][i]} · {t}s</button>)}</div>}
     {(failed || uhd || copy) && <div className="vc-heading">
       <small>{failed ? "浏览器无法播放，可下载原片。" : copy ? "本机 720p 预览 · 原片已保留" : "4K 原片"}</small>
       {!copy && <button className="vc-link" disabled={pending} onClick={convert}>

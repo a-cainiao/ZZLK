@@ -102,6 +102,19 @@
 .inspect-content h3 .studio-step-state {
   font-weight: 400;
 }
+.inspect-review {
+  padding: 5px 0;
+  border-bottom: 1px solid #edf0f6;
+}
+.inspect-content .inspect-review button {
+  justify-content: space-between;
+  padding: 5px 7px;
+  width: 100%;
+  color: #5146d6;
+}
+.inspect-review button:hover { background: #f1f0ff; }
+.inspect-review small { display: block; padding: 0 7px; font-size: 12px; color: #576783; }
+.inspect-review small span { display: block; color: #a25e04; }
 .inspect-controls {
   justify-content: space-between;
   margin: 0 -5px 10px;

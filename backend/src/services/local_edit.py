@@ -98,6 +98,17 @@ def inspect_music(path: Path) -> float:
         raise ValueError("请选择包含有效音轨且不含视频画面的背景音乐。") from exc
 
 
+def decode_recording(path: Path, target: Path, seconds: int) -> None:
+    """Read at most one extra second so an overlong input is rejected, never clipped."""
+    try:
+        inspect_music(path)
+    except ValueError as exc:
+        raise ValueError("无法识别录音，请上传可播放且不含视频的音频文件") from exc
+    _run(["ffmpeg", "-v", "error", "-nostdin", "-xerror", *_input(path, audio=True),
+          "-map", "0:a:0", "-map_metadata", "-1", "-t", str(seconds + 1), "-ac", "1",
+          "-ar", "22050", "-c:a", "pcm_s16le", "-f", "s16le", str(target)], timeout=45)
+
+
 def _timestamp(ms: int) -> str:
     seconds, fraction = divmod(ms, 1000)
     minutes, second = divmod(seconds, 60)
@@ -131,49 +142,96 @@ def export_size(ratio: str, resolution: str = "auto") -> tuple[int, int]:
 
 
 def _filters(info: list[_Clip], width: int, height: int, replace_audio: bool, silent: bool, loop_audio: bool,
-             enhance: bool = False) -> str:
+             enhance: bool = False, edits: list[dict] | None = None) -> str:
     filters = []
-    inputs = []
+    pictures, sound = [], []
     audio_format = "aformat=sample_rates=48000:channel_layouts=stereo:sample_fmts=fltp"
+    elapsed, frame, sample = 0., 0, 0
     for i, clip in enumerate(info):
+        edit = edits[i] if edits else {}
+        # Round absolute boundaries. Rounding the duration of every cut in
+        # isolation can put the final shot many frames behind its subtitle.
+        elapsed = round(elapsed + clip.duration, 6)
+        frame_end = math.ceil(elapsed * 30 - 1e-7) if i == len(info) - 1 else round(elapsed * 30)
+        sample_end = round(elapsed * 48000)
+        if frame_end <= frame:
+            raise ValueError(f"第 {i + 1} 段不足一个输出帧，请延长片段")
+        fade = ""
+        if edit.get("transition") == "fade":
+            seconds = min(.35, clip.duration / 3)
+            fade = f",fade=t=in:d={seconds:.6f},fade=t=out:st={clip.duration-seconds:.6f}:d={seconds:.6f}"
         upscale = enhance and min(width / clip.width, height / clip.height) > 1
         scaler = ":flags=lanczos" if upscale else ""
         sharpen = "unsharp=5:5:0.35:5:5:0," if upscale else ""
         filters.append(
             f"[{i}:{clip.video_index}]setpts=PTS-STARTPTS,fps=30,"
+            f"tpad=stop_mode=clone:stop=3,trim=end_frame={frame_end - frame},"
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2{scaler},{sharpen}"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{i}]"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{fade}[v{i}]"
         )
-        inputs.append(f"[v{i}]")
+        pictures.append(f"[v{i}]")
         if not replace_audio and not silent:
-            source = f"[{i}:a:0]asetpts=PTS-STARTPTS" if clip.has_audio else "anullsrc=r=48000:cl=stereo"
-            filters.append(f"{source},{audio_format},apad,atrim=duration={clip.duration:.6f},asetpts=N/SR/TB[a{i}]")
-            inputs.append(f"[a{i}]")
-    concat = f"{''.join(inputs)}concat=n={len(info)}:v=1"
-    if replace_audio or silent:
-        filters.append(f"{concat}:a=0[outv]")
-        if replace_audio:
-            # Count samples across loops. A non-looping narration keeps its original timing.
-            timing = "N/SR/TB" if loop_audio else "PTS-STARTPTS"
-            filters.append(f"[{len(info)}:a:0]asetpts={timing},{audio_format},apad[outa]")
-    else:
-        filters.append(f"{concat}:a=1[outv][outa]")
+            source = (f"[{i}:a:0]asetpts=PTS-STARTPTS" if clip.has_audio and not edit.get("muted")
+                      else "anullsrc=r=48000:cl=stereo")
+            filters.append(f"{source},{audio_format},apad,atrim=end_sample={sample_end - sample},asetpts=N/SR/TB[a{i}]")
+            sound.append(f"[a{i}]")
+        frame, sample = frame_end, sample_end
+    # A combined concat pads the shorter stream to the longer at every join.
+    # Concatenating separately preserves both the frame and the sample clocks.
+    filters.append(f"{''.join(pictures)}concat=n={len(info)}:v=1:a=0,settb=1/30,setpts=N[outv]")
+    if replace_audio:
+        timing = "N/SR/TB" if loop_audio else "PTS-STARTPTS"
+        filters.append(f"[{len(info)}:a:0]asetpts={timing},{audio_format},apad[outa]")
+    elif sound:
+        filters.append(f"{''.join(sound)}concat=n={len(info)}:v=0:a=1,asetpts=N/SR/TB[outa]")
     return ";\n".join(filters)
+
+
+def _mix_graph(graph: str, mix: dict, input_index: int, seconds: float) -> str:
+    """Mix aligned narration and looped music into the trimmed source audio."""
+    graph = graph.replace("[outa]", "[original]")
+    fmt = "aformat=sample_rates=48000:channel_layouts=stereo:sample_fmts=fltp"
+    lines = [graph, f"[original]volume={mix['source']/100:.3f}[src]"]
+    labels = ["[src]"]
+    if mix["narration"]:
+        lines.append(f"[{input_index}:a:0]asetpts=N/SR/TB,{fmt},apad,atrim=duration={seconds:.6f},"
+                     f"volume={mix['narration']/100:.3f}[voice]")
+        input_index += 1
+        labels.append("[voice]")
+    if mix["music"]:
+        lines.append(f"[{input_index}:a:0]asetpts=N/SR/TB,{fmt},atrim=duration={seconds:.6f},"
+                     f"volume={mix['music']/100:.3f}[music]")
+        if mix["duck"] and mix["narration"]:
+            lines += ["[voice]asplit=2[spoken][key]",
+                      "[music][key]sidechaincompress=threshold=0.025:ratio=6:attack=20:release=380[ducked]"]
+            labels[-1] = "[spoken]"
+            labels.append("[ducked]")
+        else:
+            labels.append("[music]")
+    lines.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0,"
+                 "alimiter=limit=0.98:level=false:latency=true[outa]")
+    return ";\n".join(lines)
 
 
 def render_local(
     clips: list[Path], target: Path, *, subtitles: list[dict] | None = None, audio: Path | None = None,
     cuts: list[tuple[float, float]] | None = None, ratio: str | None = None,
     loop_audio: bool = False, silent: bool = False, resolution: str = "auto", enhance: bool = False,
+    mix: dict | None = None, music: Path | None = None, edits: list[dict] | None = None,
 ) -> dict:
     """Render MP4 with original, external or no audio and an optional UTF-8 sidecar SRT."""
     if (loop_audio and audio is None) or (silent and audio is not None):
         raise ValueError("循环播放需要外部音轨，静音时不能指定音轨。")
     if not 1 <= len(clips) <= 60:
         raise ValueError("请提供 1 至 60 个视频片段。")
+    if edits is not None and len(edits) != len(clips):
+        raise ValueError("剪辑决定与素材数量不符")
+    if mix and (silent or loop_audio or bool(mix["narration"]) != bool(audio) or bool(mix["music"]) != bool(music)):
+        raise ValueError("混音参数与输入音轨不符")
     if target.suffix.lower() != ".mp4" or target.resolve() in {p.resolve() for p in clips}:
         raise ValueError("请使用独立的 MP4 输出文件。")
-    info = [inspect_clip(clip) for clip in clips]
+    sources = {clip: inspect_clip(clip) for clip in dict.fromkeys(clips)}
+    info = [sources[clip] for clip in clips]
     if cuts is not None:
         if len(cuts) != len(clips):
             raise ValueError("剪辑区间与素材数量不符")
@@ -181,7 +239,7 @@ def render_local(
             if not (0 <= start < start + seconds <= info[i].duration + .04):
                 raise ValueError(f"第 {i+1} 镜的剪辑区间超出素材长度")
             info[i] = replace(info[i], duration=seconds)
-    duration = sum(clip.duration for clip in info)
+    duration = round(math.fsum(clip.duration for clip in info), 6)
     if duration > 1800:
         raise ValueError("合成时长不能超过 1800 秒。")
     srt = subtitle_file(subtitles, duration) if subtitles else None
@@ -198,7 +256,11 @@ def render_local(
         if loop_audio:
             command.extend(["-stream_loop", "-1"])
         command.extend(_input(audio, audio=True))
-    graph = _filters(info, width, height, audio is not None, silent, loop_audio, enhance)
+    if music is not None and mix:
+        command.extend(["-stream_loop", "-1", *_input(music, audio=True)])
+    graph = _filters(info, width, height, audio is not None and not mix, silent, loop_audio, enhance, edits)
+    if mix:
+        graph = _mix_graph(graph, mix, len(info), duration)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as tmp:
         rendered = Path(tmp) / "render.mp4"
@@ -222,7 +284,7 @@ def render_local(
         except ValueError as exc:
             raise RuntimeError("无法验证合成结果。") from exc
         if ((final.width, final.height) != (width, height) or final.has_audio != (not silent)
-                or abs(final.duration-duration) > max(.25, len(info)/30)):
+                or abs(final.duration-duration) > 1 / 30 + .001):
             raise RuntimeError("输出媒体的分辨率、时长或音轨异常。")
         if subtitle_path and srt:
             sidecar = rendered.with_suffix(".srt")

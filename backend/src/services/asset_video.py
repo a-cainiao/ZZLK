@@ -10,7 +10,7 @@ from services.media import get_media_service
 from services.media_policy import media_session
 from services.seedance import VideoChoice, validate_spec
 from services.video_cost import budget_issue, effective_budget, quote
-from services.studio_assets import CardID, reference_path, selected_cards, visual_traits
+from services.studio_assets import CardID, read_reference, selected_cards, visual_traits
 from services.studio_generation import media_capabilities, sign_preview
 from services.studio_models import rack
 from settings import get_settings
@@ -61,11 +61,10 @@ def prepare_clip(state: dict, request: ClipRequest, root: Path) -> tuple[ClipOrd
         for ref in references_for(card, request.action):
             key = ref["key"]
             if key not in numbers:
-                path = reference_path(root, state["id"], key)
-                if not path.is_file():
-                    errors.append(f"「{card['name']}」的基准图文件已缺失")
-                else:
-                    total += path.stat().st_size
+                try:
+                    total += len(read_reference(root, state["id"], key))
+                except ValueError as exc:
+                    errors.append(f"「{card['name']}」的基准图 · {exc}")
                 numbers[key] = len(numbers) + 1
             views.append(f"图片{numbers[key]}（{ref['view'] or '基准图'}）")
         items.append(dict(id=card["id"], name=card["name"], aliases=card.get("aliases", []), version=card["version"],

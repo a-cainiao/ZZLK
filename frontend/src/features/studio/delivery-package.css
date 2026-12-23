@@ -1,0 +1,24 @@
+.dp-summary {
+  border-radius: 9px;
+  background: #fff3e4;
+  color: #87420f;
+  padding: 11px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dp-summary[data-state=approved] { color: #096653; background: #e5f6f0 }
+.dp-summary[data-state=preview] { color: #4841ad; background: #f0efff }
+.delivery-package .dp-summary b { color: inherit; font-size: 14px }
+.dp-summary > span + span { padding-left: 10px; border-left: 1px solid #a0b9c8 }
+.dp-checks li { display: grid; gap: 9px; grid-template-columns: 77px 1fr; padding: 7px 3px }
+.dp-checks li b { display: flex; align-items: center; gap: 7px; align-self: start }
+.dp-checks li svg { color: #127d65 }
+.dp-checks li[data-status=failed] :is(span,svg) { color: #ab3039 }
+.dp-checks li[data-status=warning] :is(span,svg) { color: #955012 }
+.delivery-package .dp-file { padding-top: 7px; border-top: 1px solid var(--vs-line); font-size: 12px }
+.dp-file code { display: block; color: var(--secondary-text); font-size: 11px; margin-top: 3px }
+.dp-actions .vs-primary { margin-left: auto }
+@media (max-width: 540px) {
+  .dp-actions .vs-primary { width: 100% }
+  .dp-summary > b { flex-basis: 100% }
+  .dp-checks li { grid-template-columns: 67px 1fr; gap: 5px }
+}

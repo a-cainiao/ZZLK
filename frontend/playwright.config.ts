@@ -9,18 +9,16 @@ const python = process.env.STUDIO_PYTHON || (existsSync(venv) ? venv : "python")
 const api = "http://127.0.0.1:15601"
 const baseURL = "http://127.0.0.1:15602"
 const local = { STUDIO_LOCAL_SESSION: randomUUID(), STUDIO_LOCAL_ORIGIN: baseURL }
+const outputDir = path.join(root, "runtime", "ui-tests")
 
 export default defineConfig({
   testDir: "./tests",
   workers: 1,
-  outputDir: "../runtime/ui-tests",
+  outputDir,
   use: { baseURL, viewport: { width: 1440, height: 900 }, screenshot: "only-on-failure" },
   webServer: [
     {
-      command:
-        '"' +
-        python +
-        '" -m uvicorn main:app --app-dir backend/src --host 127.0.0.1 --port 15601 --log-level warning',
+      command: '"' + python + '" backend/tests/studio_browser_server.py',
       cwd: root,
       url: api + "/studio",
       stdout: "ignore",
@@ -31,7 +29,7 @@ export default defineConfig({
         STUDIO_MEMORY_ONLY: "1",
         PYTHON_DOTENV_DISABLED: "1",
         PYTHONUTF8: "1",
-        STUDIO_DB: path.join(root, "runtime", "ui-" + randomUUID() + ".sqlite3"),
+        STUDIO_DB: path.join(outputDir, ".studio", "ui-" + randomUUID() + ".sqlite3"),
         LLM_PROVIDER: "mock",
         MEDIA_PROVIDER: "mock",
         OBJECT_STORAGE_PROVIDER: "local",

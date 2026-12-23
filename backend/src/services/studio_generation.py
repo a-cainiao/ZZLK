@@ -16,11 +16,13 @@ from services import seedream
 from services.media_policy import MediaBudget, MediaPolicyError
 from services.project_media import MAX_CLIP_SIZE, import_clip
 from services.shot_design import PAIR
-from services.studio_assets import MAX_IMAGE_SIZE, reference_path, save_image
+from services.studio_assets import MAX_IMAGE_SIZE, read_reference, save_image
 from services.studio_models import rack
 from settings import get_settings
 
-_SIGNING_KEY = secrets.token_bytes(32)
+_SIGNING_KEY = os.environ.get("STUDIO_SHARED_SIGNING_KEY", "").encode() or secrets.token_bytes(32)
+if len(_SIGNING_KEY) < 32:
+    raise ValueError("STUDIO_SHARED_SIGNING_KEY 需至少 32 字节")
 
 
 def media_capabilities():
@@ -45,12 +47,23 @@ def image_model() -> str:
     return rack.active.preferences.image_model if rack.active else get_settings().image.model
 
 
-def validate_generation(plan, state, scopes, errors, frame_plan):
+def validate_generation(plan, state, scopes, errors, frame_plan, *, root=None):
     """Validate chargeable counts against the final resolved scopes, never client estimates."""
     images = sum(frame_plan[i]["count"] for i in scopes.get("generate_ref_images", []))
     videos = len(scopes.get("video_generation", []))
     image_requests = None
     if plan.real_images or plan.real_video:
+        checked = set()
+
+        def check_file(i, uri):
+            if not root or not uri or uri in checked:
+                return
+            checked.add(uri)
+            try:
+                read_reference(root, state["id"], uri.removeprefix("studio-reference://"))
+            except ValueError as exc:
+                errors.append(f"第 {i} 镜 · {exc}")
+
         caps = media_capabilities()
         for enabled, count, kind, label in ((plan.real_images, images, "images", "图片"),
                                             (plan.real_video, videos, "videos", "视频")):
@@ -67,6 +80,10 @@ def validate_generation(plan, state, scopes, errors, frame_plan):
                 errors.append(f"计划生成 {count} {unit}{label}，超过本次上限 {caps[kind]} {unit}。{advice}")
         if plan.real_images and caps["images"]:
             model = image_model()
+            for i in scopes.get("generate_ref_images", []):
+                check_file(i, frame_plan[i].get("reuse_first_url"))
+                for entry in frame_plan[i].get("reference_inputs", []):
+                    check_file(i, entry["key"])
             if seedream.single_output(model):
                 image_requests = images
                 for index in scopes.get("generate_ref_images", []):
@@ -88,6 +105,9 @@ def validate_generation(plan, state, scopes, errors, frame_plan):
                     if frame_plan[i]["mode"] == PAIR:
                         fields.append("last_frame_url")
                     valid = all((row.get(k) or "").startswith("studio-reference://") for k in fields)
+                    if valid:
+                        for key in fields:
+                            check_file(i, row[key])
                 if not valid:
                     missing.append(str(i))
             if missing:
@@ -99,6 +119,8 @@ def _signature(project, plan, expires, video=None):
     # Sort stringified keys so round-tripping numbered shot maps through a browser
     # cannot change a signature. Include the server-resolved price and defaults.
     data = {"plan": plan.model_dump(mode="json"), "video": video}
+    if getattr(plan, "real_images", False):
+        data["image_model"] = image_model()
     encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     payload = f"{project}|{rack.revision}|{expires}|{type(plan).__name__}|{encoded}".encode()
     return hmac.new(_SIGNING_KEY, payload, hashlib.sha256).hexdigest()
@@ -125,11 +147,10 @@ def verify_signature(project, plan, confirmation: str, video=None):
 def image_input(root: Path, project: str, uri: str) -> str:
     if not uri.startswith("studio-reference://"):
         raise ValueError("真实媒体只能使用当前项目已保存的图片")
-    path = reference_path(root, project, uri.removeprefix("studio-reference://"))
-    if not path.is_file():
-        raise ValueError("项目参考图已缺失，请重新导入")
-    mime = {".jpg": "jpeg", ".webp": "webp", ".png": "png"}[path.suffix]
-    return f"data:image/{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+    key = uri.removeprefix("studio-reference://")
+    data = read_reference(root, project, key)
+    mime = {".jpg": "jpeg", ".webp": "webp", ".png": "png"}[Path(key).suffix]
+    return f"data:image/{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
 def _download(url: str, destination, limit: int):

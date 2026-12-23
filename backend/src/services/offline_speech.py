@@ -45,6 +45,20 @@ class SpeechUnavailable(RuntimeError):
     pass
 
 
+class SpeechTooLong(ValueError):
+    """Preserve the measured sample count for a shot-specific correction."""
+
+    def __init__(self, index: int, required: int, capacity: int, *, shot=False):
+        self.index = index
+        self.required = required
+        self.capacity = capacity
+        self.seconds = required / _RATE
+        self.available = capacity / _RATE
+        label = "镜" if shot else "条"
+        super().__init__(f"第 {index} {label}配音需 {self.seconds:.2f} 秒，可用 {self.available:g} 秒，"
+                         "请缩短台词或延长时段。")
+
+
 def _speak(items: list[dict[str, str]]) -> None:
     deadline = time.monotonic() + 120
 
@@ -108,7 +122,7 @@ def synthesize_narration(cues: list[dict], target: Path) -> Path:
                     raise ValueError(f"第 {index} 条配音时间超出范围或与前一条重叠。")
                 frames = _pcm(Path(item["path"]))
                 if len(frames) // 2 > end - start:
-                    raise ValueError(f"第 {index} 条配音需 {len(frames) / (2 * _RATE):.2f} 秒，请缩短字幕或延长时段。")
+                    raise SpeechTooLong(index, len(frames) // 2, end - start)
                 track.writeframesraw(b"\0\0" * (start - track.tell()))
                 track.writeframesraw(frames)
                 track.writeframesraw(b"\0\0" * (end - track.tell()))

@@ -28,6 +28,9 @@ from services.shot_design import FIRST, PAIR, element_catalog, frame_decision, r
 from services.studio_assets import visual_traits
 from services.asset_matching import mentioned_cards, preferred_assets
 from services.studio_generation import media_capabilities
+from services.studio_review import check_clip
+from services.studio_edit import arrange
+from services.studio_runtime import fingerprint
 
 
 def _card_requirement(card: dict) -> str:
@@ -345,6 +348,7 @@ def _video(t: Task, mode: str, spec: dict):
         ))
     return [dict(s.model_dump(), duration=spec["duration"], source_duration=spec["request_duration"],
                  source="generated" if t.plan.real_video else "mock", frame_mode=mode, video_spec=spec,
+                 **({"sha256": s.generation_metadata["sha256"]} if s.generation_metadata.get("sha256") else {}),
                  asset_versions=[{"name": a["name"], "id": a["id"], "version": a.get("version")}
                                  for a in bindings.get(s.scene_index, [])])
             for s in results["video_segments"]]
@@ -356,7 +360,8 @@ def quality(t: Task):
         segment = by_index.get(shot["scene_index"])
         if not segment or not segment["video_url"] or segment["duration"] != shot["duration"]:
             raise ValueError(f"第 {shot['scene_index']} 镜缺少片段或时长不一致，已暂停合成")
-    return [dict(scene_index=i, passed=True, checks=["片段存在", "时长匹配"], visual_check="未检查画面") for i in t.indexes]
+    return [check_clip(*t.inputs.get("_project", (None, None)), by_index[i], t.settings.ratio,
+                       cuts=t.inputs.get("_cuts", [])) for i in t.indexes]
 
 
 def voiceover(t: Task):
@@ -368,10 +373,17 @@ def voiceover(t: Task):
         text = scene["dialogue_or_voiceover"] if t.settings.voiceover else ""
         if text and len(text) > 5 * scene["duration"]:
             t.notes.append(f"第 {i} 镜旁白偏长，建议缩短文案")
-        result.append(dict(scene_index=i, text=text, duration=scene["duration"], audio_mode=t.settings.audio_mode,
+        result.append(dict(scene_index=i, version_id=uuid4().hex, text=text, duration=scene["duration"], audio_mode=t.settings.audio_mode,
                            direction=t.plan.instruction, audio_url=f"mock://voice/{uuid4().hex}" if text else ""))
     if t.plan.local_speech and any(r["text"].strip() for r in result):
-        voice_tracks(*t.inputs["_project"], result)
+        if "_voice_limits" in t.inputs:
+            voice_tracks(*t.inputs["_project"], result, limits=t.inputs["_voice_limits"])
+        else:
+            voice_tracks(*t.inputs["_project"], result)
+        if t.inputs.get("_selected_voice"):
+            for row in result:
+                if row["audio_url"].startswith("studio-speech://"):
+                    row["source"] = "audition"
         t.notes.append("已生成本地 WAV，可在分镜与时间线中试听")
     return result
 
@@ -391,39 +403,73 @@ def subtitles(t: Task):
 
 def timeline(t: Task):
     items = t.inputs
-    if not all(report["passed"] for report in items["quality_check"]):
-        raise ValueError("存在未通过的片段")
     tracks = []
-    for clip, voice, subtitle in zip(items["video_generation"], items["voiceover"], items["subtitles"], strict=True):
-        if not clip["scene_index"] == voice["scene_index"] == subtitle["scene_index"]:
-            raise ValueError("声画镜头编号不一致")
+    ids = (sorted({r["scene_index"] for r in items["_edit"]["cuts"]}) if items.get("_edit")
+           else list(range(1, t.settings.scene_count + 1)))
+    gaps = set(items.get("_manifest_gaps", []))
+    columns = [{r["scene_index"]: r for r in items.get(k, [])} for k in
+               ("video_generation", "voiceover", "subtitles", "quality_check")]
+    for i in ids:
+        if i in gaps:
+            voice, subtitle = columns[1][i], columns[2][i]
+            tracks.append({**subtitle, "clip": f"mock://missing/{i}", "source": "missing", "clip_in": 0,
+                           "file_status": "missing", "visual_check": "缺原片，未审片", "audio": voice["audio_url"],
+                           "voice_version": voice.get("version_id"), "voice_source": voice.get("source"), "narration": voice["text"],
+                           "voice_approval": items.get("_voices", {}).get(str(i))})
+            continue
+        if not all(i in column for column in columns):
+            raise ValueError(f"第 {i} 镜声画记录不完整")
+        clip, voice, subtitle, report = (column[i] for column in columns)
+        if not report["passed"]:
+            raise ValueError(f"第 {i} 镜未通过片段检查")
         tracks.append({**subtitle, "clip": clip["video_url"], "audio": voice["audio_url"],
+                       "version_id": clip.get("version_id"), "source": clip.get("source", "unknown"),
+                       "clip_hash": report.get("sha256"), "file_status": report.get("file_status", "unchecked"),
+                       "visual_check": report.get("visual_check", "未检查画面"),
+                       "warnings": report.get("warnings", []), "voice_version": voice.get("version_id"),
+                       "voice_source": voice.get("source"),
+                       "voice_approval": items.get("_voices", {}).get(str(i)),
                        "clip_in": clip.get("clip_in", 0), "narration": voice["text"]})
-    if tracks[-1]["end"] != t.settings.duration_seconds:
+    if not items.get("_edit") and tracks[-1]["end"] != t.settings.duration_seconds:
         raise ValueError("时间线与目标时长不符")
-    return tracks
+    return arrange(tracks, items.get("_edit"), items.get("video_generation", []))
 
 
 def integrate(t: Task):
     if t.plan.export_mode != "mock":
+        if t.plan.goal and t.plan.goal.require_voice_review:
+            spoken = [track for track in t.inputs["timeline"] if track.get("narration", "").strip()]
+            if not spoken or any((track.get("voice_approval") or {}).get("verdict") != "approved"
+                                 or track["voice_approval"].get("version_id") != track.get("voice_version")
+                                 for track in spoken):
+                raise ValueError("时间线存在未定版旁白，已停止导出，请确认本次采用的试听版本")
         root, project = t.inputs["_project"]
         if not EXPORT_SLOT.acquire(blocking=False):
             raise ValueError("已有本地导出正在运行，请稍后继续")
         try:
-            state = dict(id=project, outputs=t.inputs, settings=t.settings.model_dump())
+            state = dict(id=project, outputs=t.inputs, settings=t.settings.model_dump(), edit_decision=t.inputs.get("_edit"))
             return export_cut(root, state, narration=t.plan.export_mode == "narration",
                               resolution=t.plan.export_resolution, enhance=t.plan.export_enhance)
         except RuntimeError as exc:
             raise ValueError(str(exc)) from exc
         finally:
             EXPORT_SLOT.release()
-    return dict(simulated=True, format="剪辑清单", duration=t.settings.duration_seconds, audio_mode=t.settings.audio_mode,
+    return dict(simulated=True, format="剪辑清单", duration=t.inputs["timeline"][-1]["end"], audio_mode=t.settings.audio_mode,
+                missing_shots=sorted({r["scene_index"] for r in t.inputs["timeline"] if r.get("source") == "missing"}),
+                timeline_hash=fingerprint(t.inputs["timeline"]), mix=(t.inputs.get("_edit") or {}).get("mix"),
                 tracks=t.inputs["timeline"], ratio=t.settings.ratio)
 
 
 def archive(t: Task):
+    delivery = t.inputs["video_integration"]
+    report = dict(status="manifest" if delivery["simulated"] else delivery.get("review", {}).get("verdict", "unchecked"),
+                  file_checked=not delivery["simulated"] and bool(delivery.get("sha256")),
+                  timeline_hash=delivery.get("timeline_hash"), sha256=delivery.get("sha256"),
+                  shots=[dict(scene_index=r["scene_index"], version_id=r.get("version_id"),
+                              visual_check=r.get("visual_check"), file_status=r.get("file_status"),
+                              voice_version=r.get("voice_version")) for r in delivery.get("tracks", [])])
     return dict(simulated=t.inputs["video_integration"]["simulated"], title=t.settings.user_request, delivery=t.inputs["video_integration"],
-                storyboard=t.inputs["storyboard"], assets=t.inputs.get("asset_binding", []))
+                storyboard=t.inputs["storyboard"], assets=t.inputs.get("asset_binding", []), acceptance=report)
 
 
 TOOLS: dict[str, Callable[[Task], Any]] = {

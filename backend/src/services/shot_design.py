@@ -4,10 +4,12 @@ from __future__ import annotations
 import re
 from typing import Literal
 
+from agents.shot_scope import scoped_memory
 from services.asset_matching import (
     LEAD_TITLES, match_names, match_shot, material_text, preferred_assets, shot_context, title_keys,
     visible_name, visible_titles,
 )
+from services.studio_runtime import fingerprint
 
 FrameMode = Literal["first_frame_only", "first_last_frame"]
 Strategy = Literal["auto", "first_frame_only", "first_last_frame"]
@@ -306,6 +308,44 @@ def shot_design(state: dict) -> list[dict]:
     return result
 
 
+def media_input_context(state, step, index):
+    """Pin the actual shot at dispatch, after any planned writing and binding.
+
+    Unrelated edits must not strand a paid result. A new take, new frame,
+    scope-specific direction or changed visual inputs must never be overwritten.
+    """
+    image = step == "generate_ref_images"
+    dependency = "asset_binding" if image else "generate_ref_images"
+    if any(index not in state["valid"].get(k, []) for k in ("storyboard", dependency)):
+        return None
+
+    def row(key):
+        return next((r for r in state["outputs"].get(key, []) if r["scene_index"] == index), None)
+
+    shot, upstream = row("storyboard"), row(dependency)
+    if not shot or not upstream:
+        return None
+    settings = state["settings"]
+    mode = frame_decision(settings, index, shot)["mode"]
+    if image:
+        # These three fields are post-production edits for reference images.
+        # Video prompts, in contrast, can include all three.
+        shot = {k: v for k, v in shot.items() if k not in {"caption", "dialogue_or_voiceover", "sfx"}}
+    notes = scoped_memory(state.get("memory", []), state.get("memory_context", {}), [index])
+    return fingerprint([step, settings["ratio"], mode, None if image else settings["audio_mode"],
+                        shot, upstream, notes, row(step), row("video_generation") if image else None])
+
+
+def first_frame_context(state, index):
+    """A partial result can only stand in for the first half of a pair."""
+    shot = next((r for r in state["outputs"].get("storyboard", []) if r["scene_index"] == index), None)
+    if not shot:
+        return None
+    if frame_decision(state["settings"], index, shot)["mode"] != PAIR:
+        return None
+    return media_input_context(state, "generate_ref_images", index)
+
+
 def planned_frames(plan, state, scopes: dict, available_first: set[int]) -> dict[int, dict]:
     """Freeze decisions at preview time. A regenerated storyboard cannot change the bill."""
     ids = set(scopes.get("generate_ref_images", [])) | set(scopes.get("video_generation", []))
@@ -321,6 +361,7 @@ def planned_frames(plan, state, scopes: dict, available_first: set[int]) -> dict
                      if i in assets_by_shot and (not plan.scene_indexes or i in plan.scene_indexes)}
     bindings = {b["scene_index"] for b in state["outputs"].get("asset_binding", [])}
     existing = {r["scene_index"]: r for r in state["outputs"].get("generate_ref_images", [])}
+    retained = (state.get("run") or {}).get("retained_candidates", {}) if plan.resume_id else {}
     for i in sorted(ids):
         shot = None if i in scopes.get("storyboard", []) else shots.get(i)
         decision = decisions[i] = frame_decision(settings, i, shot)
@@ -337,7 +378,13 @@ def planned_frames(plan, state, scopes: dict, available_first: set[int]) -> dict
         last = saved.get("last_frame_url") or ""
         # Never carry a stale first frame across new shot design or changed bindings.
         binding_ok = i not in scopes.get("asset_binding", []) or (plan.tail_only and saved.get("source") == "local")
-        if (plan.reuse_valid and decision["mode"] == PAIR and shot and binding_ok and i in available_first
+        if candidate := retained.get(str(i)):
+            if (not shot or not binding_ok or not candidate.get("context")
+                    or candidate["context"] != first_frame_context(state, i)):
+                raise ValueError(f"第 {i} 镜分镜、帧策略或绑定已变化，无法沿用取回的首帧，请重新规划")
+            decision.update(reuse_first_url=candidate["url"], count=1, recovered_from=candidate["operation"],
+                            reason="沿用已核对的中断任务首帧，仅补尾帧")
+        elif (plan.reuse_valid and decision["mode"] == PAIR and shot and binding_ok and i in available_first
                 and first.startswith(("studio-reference://", "mock://"))
                 and (not plan.real_images or first.startswith("studio-reference://"))
                 and (not last or (plan.real_images and not last.startswith("studio-reference://")))):
