@@ -25,6 +25,11 @@ if __name__ == "__main__":
         for unit in ("IMAGES", "VIDEOS", "VIDEO_FEN"):
             os.environ.pop(f"STUDIO_{scope}_MAX_{unit}", None)
     os.environ.pop("STUDIO_SHARED_SIGNING_KEY", None)
+    os.environ["CANVAS_COMFY_ENABLED"] = "false"
+    if os.getenv("STUDIO_TEST_COMFY") == "1":
+        from comfy_fixture import Fixture
+        gpu = Fixture()
+        os.environ.update(gpu.env())
     import uvicorn
 
     uvicorn.run("main:app", app_dir=str(Path(__file__).resolve().parents[1] / "src"),

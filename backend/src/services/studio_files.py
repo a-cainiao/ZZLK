@@ -26,8 +26,8 @@ class RestoreSelection(BaseModel):
     items: list[FileChoice] = Field(min_length=1, max_length=MAX_FILES)
 
 
-def _inventory(root, state):
-    snapshot = snapshot_of(state)
+def _inventory(root, state, canvas):
+    snapshot = snapshot_of(state, canvas=canvas)
     paths = local_paths(root, state["id"], snapshot)
     return paths, file_evidence(snapshot, paths)
 
@@ -55,9 +55,9 @@ def _inspect(root: Path, state: dict, name: str, path: Path, record: FileEvidenc
                 sha256=record.sha256, receipt=receipt)
 
 
-def audit(root, state):
+def audit(root, state, *, canvas=None):
     """Report the same references used by ZIP export, without modifying the project."""
-    paths, records = _inventory(root, state)
+    paths, records = _inventory(root, state, canvas)
     issues, total, verified = [], 0, 0
     for name, path in sorted(paths.items()):
         entry = _inspect(root, state, name, path, records[name])
@@ -106,8 +106,8 @@ def _stamp(path):
     return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _stage(root, state, items, source, archive, stack):
-    paths, records = _inventory(root, state)
+def _stage(root, state, items, source, archive, stack, *, canvas):
+    paths, records = _inventory(root, state, canvas)
     if len({item.name for item in items}) != len(items) or any(item.name not in paths for item in items):
         raise ValueError("请先检查工程文件，选择本项目可补回的原件，每个文件只选一次")
     remaining = MAX_BYTES
@@ -183,7 +183,8 @@ def restore_files(studio, project, selection: RestoreSelection, source, archive)
                     names = backup.namelist()
                     if len(names) > MAX_FILES + 1 or len(set(names)) != len(names) or "studio.json" not in names:
                         raise ValueError("备份工程包目录有误，请选择工作台导出的 ZIP 工程包")
-                files = _stage(root, state, selection.items, source, backup, stack)
+                files = _stage(root, state, selection.items, source, backup, stack,
+                               canvas=studio.store.canvas.archive(project))
                 studio.recheck_restored_sources(state, {item.name for item in selection.items})
                 _commit(studio, state, files)
         except (BadZipFile, OSError, EOFError, NotImplementedError) as exc:

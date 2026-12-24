@@ -19,7 +19,7 @@ async function fixture(page: Page, title: string) {
   return s
 }
 async function open(page: Page) {
-  await page.goto("/")
+  await page.goto("/studio")
   await expect(page.locator(".studio-step")).toHaveCount(14)
 }
 async function save(page: Page, s: Project, card: object) {

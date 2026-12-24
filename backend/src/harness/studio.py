@@ -866,6 +866,10 @@ class Harness:
                 self.runtime.release(db, job)
             raise Conflict("执行队列不可用，已释放未发送的预占额度，请刷新") from None
 
+    def submit_canvas(self, project, job, kind, execute):
+        """Canvas jobs already hold an atomic lease and have their own result journal."""
+        self._submit(self._tools[kind], job, lambda _: execute(), {"id": project})
+
     def get(self, project: str):
         # Read the lease and revision in a single snapshot. A worker may finish
         # between two SELECTs, making its preceding checkpoint look interrupted.

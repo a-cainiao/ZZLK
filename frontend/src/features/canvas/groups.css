@@ -1,0 +1,29 @@
+.fc-group-caption {
+  display:flex;align-items:center;position:absolute;left:14px;top:-16px;
+  max-width:min(320px, 90%);padding:2px;pointer-events:auto;
+  background:var(--tint);border:1px solid var(--line);border-radius:11px;
+}
+.fc-group .fc-group-caption button {
+  position:static;max-width:none;height:28px;
+}
+.fc-group-caption button:first-child {flex-shrink:1}
+.fc-group-caption button span,.fc-folded-info strong {
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.fc-group-caption button + button {width:31px;padding:0}
+.fc-folded {
+  display:flex;align-items:center;gap:11px;height:100%;padding:0 13px 0 17px;
+  border:1px solid var(--line-strong);border-radius:15px;background:var(--surface);
+  box-shadow:0 7px 0 -3px var(--tint),0 7px 0 -2px var(--line-strong),var(--shadow);
+}
+.fc-folded:hover {border-color:var(--accent)}
+.fc-ui .react-flow__node-folded:is(.selected,:focus-visible) .fc-folded {
+  border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent),0 0 0 5px #8174ff14,0 7px 0 -3px var(--tint);
+}
+.fc-folded-icon {display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--tint);color:var(--accent)}
+.fc-folded-info {flex:1;min-width:0;display:grid;gap:4px;text-align:left}
+.fc-folded-info strong {font-size:15px;font-weight:570}
+.fc-folded-info small {font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fc-folded button {gap:1px;background:var(--lift);padding:7px 5px 7px 8px;color:var(--accent);font-size:12px}
+.fc-folded .react-flow__handle {width:10px;height:10px;background:var(--accent);border:2px solid var(--surface)}

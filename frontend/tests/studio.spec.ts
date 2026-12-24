@@ -9,7 +9,7 @@ async function chat(page: Page, text: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/")
+  await page.goto("/studio")
   await expect(page.locator(".studio-step")).toHaveCount(14)
   await expect(page.locator(".vs-safe")).toHaveText("媒体模拟")
 })

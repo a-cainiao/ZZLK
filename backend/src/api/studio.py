@@ -26,6 +26,7 @@ from agents.revisions import feedback_edits
 from graphs.studio import BY_ID, STEPS, DirectorGoal, GoalLimits, Plan, Settings
 from harness import auto_delivery, experiments, goals
 from harness.continuation import resume_plan
+from harness.clip_edits import apply_adoption, apply_assembly
 from harness.studio import Harness, after_edit, apply_settings, edit, invalidate, merge_output, protected, status, trace
 from services.project_media import (
     MAX_CLIP_SIZE, MAX_MUSIC_SIZE, checked_music, import_clip, import_recording, media_path, music_path, playback_copy,
@@ -315,7 +316,8 @@ async def import_snapshot(request: Request):
 
 @router.post("/projects/{project}/files/check")
 def check_files(project: str, request: Revision):
-    return studio_files.audit(studio.store.path.parent, studio.writable(project, request.revision))
+    state = studio.writable(project, request.revision)
+    return studio_files.audit(studio.store.path.parent, state, canvas=studio.store.canvas.archive(project))
 
 
 @router.post("/projects/{project}/delivery-check")
@@ -353,11 +355,22 @@ def _zip_response(build):
 
 
 @router.get("/projects/{project}/bundle")
-def download_bundle(project: str, revision: int = Query(ge=0)):
+def download_bundle(project: str, revision: int = Query(ge=0),
+                    canvas_revision: int | None = Query(default=None, ge=0),
+                    layout_revision: int | None = Query(default=None, ge=0)):
     state = studio.store.get(project, revision)
+    if canvas_revision is None and layout_revision is None:
+        # Old Studio links can name historical revisions, which have no associated canvas.
+        canvas = studio.store.canvas.archive(project) if studio.store.get(project)["revision"] == revision else None
+    elif canvas_revision is None or layout_revision is None:
+        raise ValueError("导出自由画布需要同时提供画布内容和布局版本")
+    else:
+        # A canvas export must never silently fall back to a Studio-only snapshot.
+        canvas = studio.store.canvas.archive(project, expected=(revision, canvas_revision, layout_revision),
+                                             title=state["title"])
 
     def build(path):
-        studio_bundle.pack(studio.store.path.parent, state, path)
+        studio_bundle.pack(studio.store.path.parent, state, path, canvas=canvas)
         return f"studio-{project[:8]}-v{revision}.zip"
     return _zip_response(build)
 
@@ -656,18 +669,8 @@ def assemble_clips(project: str, request: assembly.Assembly, x_studio_confirm: s
     draft = assembly.propose(studio.store.path.parent, state, request)
     if draft["receipt"] != x_studio_confirm:
         raise Conflict("请重新核对候选短片、文案和剪辑范围")
-    if draft["issues"]:
-        raise ValueError("。".join(draft["issues"]))
-    state["settings"] = draft["settings"]
-    for key in draft["stale"]:
-        state["valid"][key] = []
-    ids = [row["scene_index"] for row in draft["shots"]]
-    merge_output(state, "storyboard", draft["shots"], ids)
-    merge_output(state, "video_generation", draft["clips"], ids)
-    state["origins"]["storyboard"] = "manual"
-    save_edit(state, EditDecision(revision=request.revision, cuts=draft["cuts"], instruction=request.instruction))
-    after_edit(state, "storyboard")
-    return _view(studio.store.save(state, f"候选短片建分镜 · {len(ids)} 镜 · 剪辑 {draft['duration']:g} 秒"))
+    label = apply_assembly(state, draft)
+    return _view(studio.store.save(state, label))
 
 
 @router.post("/projects/{project}/asset-clips/adopt/preview")
@@ -703,14 +706,8 @@ def adopt_clip(project: str, request: ClipSelection, x_studio_confirm: str = Hea
     receipt = proposal.get("sync_receipt") if sync_edit else proposal["receipt"]
     if not receipt or receipt != x_studio_confirm:
         raise Conflict("请重新预览候选短片和裁切范围")
-    i = request.scene_index
-    merge_output(state, "video_generation", [row], [i])
-    if sync_edit:
-        follow_versions(state, [row], proposal["edit_changes"])
-    after_edit(state, "video_generation", i)
-    label = f"采用素材短片到第 {i} 镜 · 入点 {request.offset:g} 秒"
-    return _view(auto_delivery.save_input(studio, state, label + (" · 同步剪辑" if sync_edit else ""),
-                                          shots=[i], manual=manual))
+    label = apply_adoption(state, row, proposal, sync_edit)
+    return _view(auto_delivery.save_input(studio, state, label, shots=[request.scene_index], manual=manual))
 
 
 @router.post("/projects/{project}/selections")

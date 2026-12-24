@@ -74,7 +74,7 @@ async function fixture(page: Page, durations?: number[]) {
     project = await response.json()
   }
   await page.addInitScript((id) => localStorage.setItem("studio.active", id), p.id)
-  await page.goto("/")
+  await page.goto("/studio")
   await expect(step(page)).toHaveCount(1)
   await step(page).click()
   return { modal: page.getByRole("dialog"), read, project }

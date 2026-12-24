@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from agents.creative_intent import creative_topic
 from graphs.studio import Settings
+from services.canvas_store import CanvasStore, SCHEMA as CANVAS_SCHEMA
 from services.studio_runtime import CURRENT_JOB, SCHEMA, Conflict, StudioRuntime
 
 
@@ -26,6 +27,7 @@ class StudioStore:
     def __init__(self, path: Path):
         self.path = path
         self.runtime = StudioRuntime(path)
+        self.canvas = CanvasStore(self.runtime)
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._db()) as db, db:
             db.executescript("""
@@ -34,17 +36,17 @@ class StudioStore:
                     created TEXT NOT NULL, state BLOB NOT NULL,
                     PRIMARY KEY (project,revision)
                 );
-            """ + SCHEMA)
+            """ + SCHEMA + CANVAS_SCHEMA)
             self.runtime.reap(db)
 
     def _db(self):
         return sqlite3.connect(self.path, timeout=10)
 
-    def create(self, title: str, settings: Settings):
+    def create(self, title: str, settings: Settings, *, canvas=None):
         state = dict(id=uuid4().hex, title=_title(title, settings.user_request), revision=-1,
                      settings=settings.model_dump(), origins={},
                      outputs={}, valid={}, logs=[], history=[], run=None, assets=[], locks={}, memory=[])
-        return self.save(state, "新建项目")
+        return self.save(state, "新建项目", canvas=canvas)
 
     def projects(self):
         with closing(self._db()) as db:
@@ -86,7 +88,7 @@ class StudioStore:
             return [dict(revision=r, label=l, created=t) for r, l, t in rows]
 
     def save(self, state: dict, label: str, *, dispatch=None, completed=None, resolution=None, finish=False,
-             publish=None):
+             publish=None, canvas=None, canvas_revision=None):
         new = {**state, "revision": state["revision"] + 1}
         # A one-shot permission is valid for exactly one saved revision.
         # Only an explicitly accepted input event advances it to the next one.
@@ -104,6 +106,10 @@ class StudioStore:
                 db.execute("BEGIN IMMEDIATE")
                 self.runtime.reap(db)
                 self.runtime.check_owner(db, new["id"])
+                if canvas_revision is not None:
+                    found = db.execute("SELECT revision FROM canvas_documents WHERE project=?", (new["id"],)).fetchone()
+                    if not found or found[0] != canvas_revision:
+                        raise Conflict("画布剪辑草稿已变化，请重新预览")
                 if dispatch:
                     self.runtime.claim(db, new["id"], **dispatch)
                 if completed:
@@ -115,6 +121,8 @@ class StudioStore:
                 db.execute("INSERT INTO revisions VALUES (?,?,?,?,?)",
                            (new["id"], new["revision"], label, now,
                             payload))
+                if canvas is not None:
+                    self.canvas.restore(db, new["id"], canvas)
                 # Only short local renames belong here. Staging, verification,
                 # and rollback of external files are the caller's responsibility.
                 if publish:

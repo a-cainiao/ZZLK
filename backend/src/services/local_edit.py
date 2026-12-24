@@ -76,6 +76,55 @@ def inspect_clip(path: Path) -> _Clip:
         raise ValueError("需要包含有效画面和时长的视频片段。") from exc
 
 
+def extract_frame(path: Path, seconds: float) -> bytes:
+    """Render one still using the same restricted inputs as the local editor."""
+    info = inspect_clip(path)
+    if not 0 <= seconds < info.duration:
+        raise ValueError("截图时间超出原片范围")
+    with TemporaryDirectory() as folder:
+        target = Path(folder) / "still.jpg"
+        _run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(seconds), *_input(path),
+              "-map", f"0:{info.video_index}", "-frames:v", "1", "-map_metadata", "-1",
+              "-q:v", "2", "-an", str(target)], timeout=45)
+        if not target.is_file():
+            raise ValueError("该时刻没有可解码的画面，请稍微提前截图")
+        return target.read_bytes()
+
+
+def trim_clip(path: Path, target: Path, start: float, length: float) -> None:
+    """Always write a new clip. Keep the original audio only when one is present."""
+    info = inspect_clip(path)
+    if start < 0 or length <= 0 or start + length > info.duration + .001:
+        raise ValueError("截取范围超出原片")
+    _run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(start), *_input(path), "-t", str(length),
+          "-map", f"0:{info.video_index}", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+          "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "3",
+          "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-movflags", "+faststart", str(target)], timeout=240)
+
+
+def transform_picture(path: Path, *, turn: str = "", aspect: str = "", anchor: str = "") -> bytes:
+    """Translate enumerated editing choices to a fixed FFmpeg filter."""
+    if turn:
+        effect = {"顺时针 90°": "transpose=clock", "逆时针 90°": "transpose=cclock",
+                  "旋转 180°": "hflip,vflip", "水平翻转": "hflip", "竖直翻转": "vflip"}[turn]
+    else:
+        w, h = map(int, aspect.split(":"))
+        x = {"靠左": 0, "靠右": 1}.get(anchor, .5)
+        y = {"靠上": 0, "靠下": 1}.get(anchor, .5)
+        effect = (f"crop=w='max(1,trunc(min(iw,ih*{w}/{h})))':h='max(1,trunc(min(ih,iw*{h}/{w})))'"
+                  f":x='(iw-ow)*{x}':y='(ih-oh)*{y}':exact=1")
+    codec = {".jpg": "mjpeg", ".webp": "webp", ".png": "png"}[path.suffix]
+    with TemporaryDirectory() as folder:
+        target = Path(folder) / "picture.png"
+        _run(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-max_pixels", "36000000",
+              "-f", "image2", "-pattern_type", "none", "-c:v", codec, "-i", str(path),
+              "-frames:v", "1", "-map_metadata", "-1", "-vf", effect, "-threads", "2", str(target)], timeout=45)
+        if not target.is_file():
+            raise ValueError("图片解码失败，请更换原图")
+        with target.open("rb") as stream:
+            return stream.read(12 * 1024 * 1024 + 1)
+
+
 def inspect_music(path: Path) -> float:
     """Check the actual audio stream and allow album artwork, but not video tracks."""
     raw = _run([

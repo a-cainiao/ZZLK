@@ -1,0 +1,37 @@
+.fc-proposal.review {display:grid;grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);gap:22px}
+.fc-proposal.review section {border-left:1px solid var(--line);padding-left:22px}
+.fc-proposal-heading,.fc-proposal-sources>div,.fc-proposal-step label,.fc-proposal-step>small,.fc-proposal .fc-actions small {
+  display:flex;align-items:center;gap:7px
+}
+.fc-proposal-heading {font-weight:600;margin-bottom:12px}
+.fc-proposal-heading small {margin-left:auto;font-weight:400}
+.fc-proposal-heading svg,.fc-proposal-step label svg {color:var(--accent)}
+.fc-proposal-sources {max-height:164px;overflow:auto;margin-bottom:13px}
+.fc-proposal-sources>div {padding:4px 0}
+.fc-proposal-sources i {width:48px;height:36px;display:grid;place-items:center;background:var(--field);border-radius:6px;overflow:hidden;flex-shrink:0}
+.fc-proposal-sources i :is(img,video,div) {width:100%;height:100%;object-fit:contain;min-height:0}
+.fc-proposal-sources .fc-placeholder span {display:none}
+.fc-proposal-sources>div>span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-proposal-sources small {margin-left:auto;flex-shrink:0}
+.fc-proposal textarea {display:block;resize:vertical;width:100%;border-radius:10px;padding:10px 12px;line-height:1.65;background:var(--field);border:1px solid var(--line)}
+.fc-proposal .fc-idea {height:98px}
+.fc-proposal-choices,.fc-proposal-settings {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.fc-proposal-choices {margin:12px 0 18px}
+.fc-proposal-choices button,.fc-proposal-settings select {font-size:12px;background:var(--lift);padding:5px 9px;border-radius:7px}
+.fc-proposal-steps {max-height:56dvh;overflow:auto;display:grid;gap:10px;scrollbar-width:thin}
+.fc-proposal-step {background:var(--field);border:1px solid var(--line-strong);border-radius:13px;padding:13px 14px}
+.fc-proposal-step[data-active=false] {opacity:.62}
+.fc-proposal-step label {cursor:pointer}
+.fc-proposal-step label small {margin-left:auto}
+.fc-proposal-step>small {margin:4px 0 0 22px}
+.fc-proposal-step input[type=checkbox] {width:15px;height:15px;accent-color:var(--action);cursor:pointer}
+.fc-proposal-step textarea {margin-top:9px;font-size:13px;background:var(--surface)}
+.fc-proposal-settings:not(:empty) {margin-top:9px}
+.fc-proposal .fc-actions small {margin-right:auto;gap:4px}
+@media (max-width:760px) {
+  .fc-proposal.review {grid-template-columns:1fr;gap:14px}
+  .fc-proposal.review section {border:0;border-top:1px solid var(--line);padding:15px 0 0}
+  .fc-proposal-steps {max-height:none}
+  .fc-proposal .fc-actions {flex-wrap:wrap}
+  .fc-proposal .fc-actions small svg {display:none}
+}

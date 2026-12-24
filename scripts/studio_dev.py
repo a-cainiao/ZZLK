@@ -37,11 +37,14 @@ def start() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="启动本地导演工作台，默认禁用外部模型和存储。")
     parser.add_argument("--configured", action="store_true", help="读取 .env 的模型和存储配置，可能产生费用")
+    parser.add_argument("--comfy", action="store_true", help="仅启用服务器本机 ComfyUI，其他模型和存储仍使用默认模拟配置")
     parser.add_argument("--check", action="store_true", help="验证前后端连接后退出")
     parser.add_argument("--stop", action="store_true", help="按前端端口关闭由本脚本启动的工作台")
     parser.add_argument("--api-port", type=int, default=5000)
     parser.add_argument("--port", type=int, default=5173)
     args = parser.parse_args()
+    if args.comfy and args.configured:
+        parser.error("--comfy 和 --configured 请选择一种模式")
     if min(args.api_port, args.port) < 1 or max(args.api_port, args.port) > 65535:
         parser.error("端口应在 1 至 65535 之间")
     runtime = ROOT / "runtime"
@@ -68,7 +71,14 @@ def start() -> int:
         env.update(PYTHON_DOTENV_DISABLED="1", LLM_PROVIDER="mock", MEDIA_PROVIDER="mock",
                    STORAGE_PROVIDER="local", OBJECT_STORAGE_PROVIDER="local", REDIS_ENABLED="false",
                    STUDIO_ENABLE_REAL_MEDIA="false", STUDIO_ENABLE_LLM="false",
-                   MEDIA_ALLOW_REAL_VIDEO="false", MEDIA_ALLOW_REAL_IMAGES="false")
+                   MEDIA_ALLOW_REAL_VIDEO="false", MEDIA_ALLOW_REAL_IMAGES="false", CANVAS_COMFY_ENABLED="false")
+    if args.comfy:
+        from dotenv import dotenv_values
+        local = dotenv_values(ROOT / ".env", interpolate=False)
+        for key in ("CANVAS_COMFY_WORKFLOWS", "CANVAS_COMFY_PORT", "STUDIO_WORKERS_GPU"):
+            if key not in env and local.get(key):
+                env[key] = local[key]
+        env["CANVAS_COMFY_ENABLED"] = "true"
     commands = [
         (ROOT, [sys.executable, "-m", "uvicorn", "main:app", "--app-dir", "backend/src",
                 "--host", HOST, "--port", str(api_port)]),
@@ -95,8 +105,9 @@ def start() -> int:
                 time.sleep(.25)
             else:
                 raise RuntimeError("工作台启动超时，未能连接 " + endpoint)
-        print(f"\n导演工作台 {url}   后端 {api}", flush=True)
-        print("已使用环境配置" if args.configured else "外部模型和云存储已禁用", flush=True)
+        print(f"\n自由画布 {url}/canvas   导演工作台 {url}/studio   后端 {api}", flush=True)
+        print("已使用环境配置" if args.configured else
+              "已启用本机 ComfyUI，云模型与云存储已禁用" if args.comfy else "外部模型和云存储已禁用", flush=True)
         if args.check:
             return 0
         print(f"按 Ctrl+C 退出，或运行 python scripts/studio_dev.py --stop --port {port}", flush=True)

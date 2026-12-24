@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useNavigate } from "react-router-dom"
 import {
   ArrowUp,
   Bot,
@@ -206,10 +207,11 @@ type Props = {
   create: (title: string, settings: Settings, options?: Launch) => Promise<void>
   initialPreview?: Preview
   update: (p: Project) => void
-  refresh: () => void
+  refresh: () => Promise<unknown>
 }
 
 function Workspace({ project: p, catalog, onProject, update, refresh, create, initialPreview }: Props) {
+  const navigate = useNavigate()
   const cache = useQueryClient()
   const sound = p.settings.audio_mode ?? (p.settings.voiceover ? "narration" : "source")
   const steps = catalog.steps.map((item) => item.id === "video_generation" && catalog.video ? {
@@ -240,7 +242,13 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
   const [auto, setAuto] = useState(false)
   const [permission, setPermission] = useState<AutoDelivery>()
   const [round, showRound] = useState<RoundSelection>()
-  const [dialog, setDialog] = useState(initialPreview ? "执行预览" : "")
+  const [dialog, setDialog] = useState(() => {
+    if (initialPreview) return "执行预览"
+    const panel = new URLSearchParams(location.search).get("panel")
+    if (panel === "tasks") return "任务与费用"
+    if (panel === "edit") return p.outputs.storyboard?.length ? "多轨剪辑" : "用候选短片建分镜"
+    return ""
+  })
   function reviewDelivery(choice: AutoDelivery) {
     setPermission(choice)
     setDialog("自动交付")
@@ -354,7 +362,8 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败")
       void cache.invalidateQueries({ queryKey: ["studio"], exact: true })
-      refresh()
+      // A revision conflict must refresh the project before a retry is enabled.
+      await refresh()
     } finally {
       setPending(false)
     }
@@ -763,6 +772,9 @@ function Workspace({ project: p, catalog, onProject, update, refresh, create, in
           </button>
         </div>
         <div className="vs-spacer" />
+        <button title="自由画布" aria-label="自由画布" onClick={()=>navigate("/canvas/"+p.id)}>
+          <Workflow/><span>自由画布</span>
+        </button>
         <span className="vs-safe">
           <ShieldCheck size={15} />
           {makingArtwork || (busy && (p.run?.real_media ?? (p.run?.plan.real_images || (p.run?.plan.real_video && !!p.run.video_plan?.items.length))))

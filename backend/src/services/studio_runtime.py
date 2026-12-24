@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS studio_clip_results (
 LEASE_SECONDS = 60
 COST_KEYS = ("images", "videos", "video_fen")
 LABELS = {"images": "图片张数", "videos": "视频段数", "video_fen": "视频预算（分）"}
-RESOURCES = {"text": 4, "image": 2, "video": 2, "speech": 2, "export": 1, "local": 4}
+RESOURCES = {"text": 4, "image": 2, "video": 2, "speech": 2, "export": 1, "local": 4, "gpu": 1}
 PENDING = ("sending", "unknown", "submitted", "stored")
 CURRENT_JOB: ContextVar[str] = ContextVar("studio_job", default="")
 

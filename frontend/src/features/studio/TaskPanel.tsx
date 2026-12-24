@@ -249,7 +249,10 @@ function Receipt({ item, project, label, busy, submit, current }: {item: Operati
   const first = item.partial_first && referenceUrl(project, item.partial_first)
   const open = ["unknown", "submitted", "stored"].includes(item.status)
   const fee = item.kind === "video"
-  const name = item.step === "asset_image" ? "素材基准图" : item.step === "asset_video" ? "独立短片" : label(item.step)
+  const names: Record<string,string> = {
+    asset_image:"素材基准图",asset_video:"独立短片",canvas_image:"自由画布 · 图片",canvas_video:"自由画布 · 视频",
+  }
+  const name = names[item.step] || label(item.step)
   return <details className="pr-receipt" open={open}>
     <summary>
       <span className={open ? "pr-warning" : ""}>{states[item.status] || item.status}</span>

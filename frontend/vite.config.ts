@@ -7,9 +7,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          canvas: ["@xyflow/react"],
-          react: ["react", "react-dom", "react-router-dom", "@tanstack/react-query"],
+        manualChunks(id) {
+          if (id.includes("/three/build/three.core.js")) return "three-core"
+          if (id.includes("/node_modules/@xyflow/")) return "canvas"
+          if (/\/node_modules\/(react|react-dom|react-router|react-router-dom|@tanstack)\//.test(id)) return "react"
         },
       },
     },

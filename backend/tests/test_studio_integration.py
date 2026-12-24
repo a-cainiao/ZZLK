@@ -27,6 +27,11 @@ def speech_fixture(cues, target):
 def checked_fixture(root, project, row, ratio, *, cuts=()):
     """The small byte strings in HTTP routing tests are not decodable clips."""
     from services.studio_edit import inspection_ranges, review_covers
+    if row["video_url"].startswith("mock://"):
+        # Dry runs may temporarily substitute mock clips. Preserve the production
+        # distinction between simulated checks and inspected local byte fixtures.
+        from services.studio_review import check_clip
+        return check_clip(root, project, row, ratio, cuts=cuts)
     rejected = row.get("review", {}).get("verdict") == "rejected"
     visual = "人工通过" if review_covers(row, cuts) else "人工退回" if rejected else "未检查画面"
     return dict(scene_index=row["scene_index"], version_id=row.get("version_id"),

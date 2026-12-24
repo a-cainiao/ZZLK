@@ -5,13 +5,14 @@ import hashlib
 import io
 import re
 import wave
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from uuid import uuid4
 
-from services.local_edit import decode_recording, export_size, inspect_clip, inspect_music, render_local
+from services.local_edit import _Clip, decode_recording, export_size, inspect_clip, inspect_music, render_local
 from services.offline_speech import SpeechTooLong, synthesize_narration
 from services.studio_runtime import fingerprint
 from services.studio_edit import validate_mix
@@ -274,7 +275,7 @@ def matches_ratio(width: int, height: int, ratio: str) -> bool:
 
 
 def import_clip(root: Path, project: str, file, name: str, duration: int | None, offset: float,
-                *, required_ratio: str | None = None) -> dict:
+                *, required_ratio: str | None = None, validate: Callable[[Path, _Clip], None] | None = None) -> dict:
     """Store an existing shot or, without a shot duration, an entire library candidate."""
     suffix = Path(name).suffix.lower()
     if suffix not in {".mp4", ".mov", ".mkv", ".webm"}:
@@ -299,6 +300,9 @@ def import_clip(root: Path, project: str, file, name: str, duration: int | None,
             raise ValueError(f"原片 {info.duration:.2f} 秒，从所选起点无法截取 {duration} 秒")
         if info.width * info.height > 3840 * 2160 or info.duration > 1800:
             raise ValueError("支持时长不超过 30 分钟、最高 4K 的素材")
+        if validate is not None:
+            # Provider-specific checks run on staged bytes so a rejected receipt leaves no original.
+            validate(clip, info)
         clip.replace(target)
     return dict(video_url="studio-clip://" + target.name, duration=duration, clip_in=offset,
                 source_duration=info.duration, size=f"{info.width}×{info.height}", has_audio=info.has_audio,

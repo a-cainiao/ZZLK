@@ -15,6 +15,7 @@ from pydantic import TypeAdapter
 
 from graphs.state import KeyElement, StoryboardScene
 from graphs.studio import BY_ID, Settings
+from services.canvas_store import CanvasArchive
 from services.project_media import MAX_MUSIC_SIZE, MUSIC_KEY, SPEECH_RATE, media_path
 from services.studio_assets import AssetCard, IMAGE_KEY, MAX_IMAGE_SIZE, ShotAssets, reference_path
 from services.studio_choices import SavedSelection
@@ -60,7 +61,12 @@ def local_paths(root, project, snapshot):
                 files["music/" + key] = root / "music" / project / key
             elif re.fullmatch(r"[a-f0-9]{32}\.(mp4|mov|mkv|webm|srt|wav)", key):
                 files["footage/" + key] = media_path(root, project, key)
-    collect(snapshot)
+    # Canvas text may legitimately contain examples of file names. Only asset keys
+    # refer to project files, never prompt text or a node title.
+    collect({k: v for k, v in snapshot.items() if k != "canvas"})
+    for asset in snapshot.get("canvas", {}).get("assets", []):
+        if asset["key"]:
+            collect(asset["key"])
     return files
 
 
@@ -140,6 +146,10 @@ def file_evidence(snapshot, names):
         if track.get("clip_hash") and track["clip"].startswith("studio-clip://"):
             footage(track["clip"].removeprefix("studio-clip://"), f"时间线第 {track['scene_index']} 镜原片",
                     {"sha256": track["clip_hash"]})
+    # A shared original keeps its Studio shot label and must match both records.
+    for asset in snapshot.get("canvas", {}).get("assets", []):
+        if asset["kind"] == "video" and asset["key"]:
+            footage(asset["key"], "画布视频", asset)
     return records
 
 
@@ -150,12 +160,16 @@ def _verify_evidence(snapshot, index):
             raise ValueError(record.label + "与项目保存的版本不一致，请检查原文件")
 
 
-def snapshot_of(state):
-    return json.loads(json.dumps({k: state[k] for k in FIELDS if k in state}, allow_nan=False))
+def snapshot_of(state, *, canvas=None):
+    snapshot = json.loads(json.dumps({k: state[k] for k in FIELDS if k in state}, allow_nan=False))
+    # Only accept the separate, validated canvas archive, never transient Studio state.
+    if canvas is not None:
+        snapshot["canvas"] = canvas
+    return snapshot
 
 
-def pack(root, state, destination):
-    snapshot = snapshot_of(state)
+def pack(root, state, destination, *, canvas=None):
+    snapshot = snapshot_of(state, canvas=canvas)
     files = local_paths(root, state["id"], snapshot)
     if len(files) > MAX_FILES:
         raise ValueError("工程包含的文件过多，请精简项目")
@@ -300,7 +314,10 @@ def restore(store, source, validate_view):
             snapshot = meta["project"]
             if meta.get("format") != FORMAT or meta["checksum"] != fingerprint(snapshot):
                 raise ValueError("工程版本或内容校验失败")
+            canvas = CanvasArchive.model_validate(snapshot.pop("canvas")) if "canvas" in snapshot else None
             _validate(snapshot)
+            if canvas is not None:
+                snapshot["canvas"] = canvas.model_dump()
             expected = local_paths(Path(tmp), project, snapshot)
             if set(meta["files"]) != set(expected) or set(names) != set(expected) | {"studio.json"}:
                 raise ValueError("工程文件清单不匹配")
@@ -316,6 +333,7 @@ def restore(store, source, validate_view):
                     raise ValueError("工程媒体校验不一致")
                 remaining -= info["size"]
             _verify_evidence(snapshot, meta["files"])
+            snapshot.pop("canvas", None)
             state = dict(locks={}, origins={}, memory=[], history=[])
             state.update(snapshot, id=project, revision=-1, run=None, logs=[], imported_revision=int(meta["revision"]))
             validate_view(state)
@@ -328,7 +346,7 @@ def restore(store, source, validate_view):
                     target.parent.mkdir(exist_ok=True)
                     directory.rename(target)
                     placed.append(target)
-            saved = store.save(state, "从本地工程包恢复")
+            saved = store.save(state, "从本地工程包恢复", canvas=canvas)
             placed.clear()
             return saved
     except (BadZipFile, KeyError, TypeError, AttributeError, IndexError, RuntimeError, OSError,

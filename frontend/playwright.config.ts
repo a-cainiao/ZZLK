@@ -27,6 +27,8 @@ export default defineConfig({
       env: {
         ...local,
         STUDIO_MEMORY_ONLY: "1",
+        // Keep browser tests out of the running app's rotating file on Windows.
+        LOG_DIR: path.join(outputDir, ".studio", "logs"),
         PYTHON_DOTENV_DISABLED: "1",
         PYTHONUTF8: "1",
         STUDIO_DB: path.join(outputDir, ".studio", "ui-" + randomUUID() + ".sqlite3"),

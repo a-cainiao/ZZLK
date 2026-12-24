@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function startProject(page: Page, topic: string) {
-  await page.goto("/")
+  await page.goto("/studio")
   await page.getByTitle("新建项目").click()
   await expect(page.getByLabel("声音模式")).toHaveValue("")
   await expect(page.getByLabel("参考图模式")).toHaveValue("auto")
@@ -280,7 +280,7 @@ async function openCut(page: Page, mode: AudioMode) {
     await route.fulfill({ json: { plan, errors: [], models: {}, scopes: { video_integration: [0] },
       images: 0, videos: 0, reused: {}, invalidated: {}, replaced: {} } })
   })
-  await page.goto("/")
+  await page.goto("/studio")
 }
 
 for (const [mode, label] of [["silent", "静音"], ["music", "仅背景音乐"]] as const) {

@@ -23,7 +23,7 @@ async function start(page: Page, title:string, withCard=false) {
     }
     return route.continue()
   })
-  await page.goto("/")
+  await page.goto("/studio")
   await expect(page.locator(".studio-step")).toHaveCount(14)
   return p
 }

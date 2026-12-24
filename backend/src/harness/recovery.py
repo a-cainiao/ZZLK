@@ -154,6 +154,27 @@ def _settle(studio, state, operation, request):
     if decision == "recover":
         if op["status"] == "unknown":
             raise ValueError("提交状态不明，请先核对账单，禁止自动重新生成")
+        if op["step"] in {"canvas_image", "canvas_video"}:
+            from services.canvas_generation import result_asset
+            from services.canvas_orders import Order
+            order = Order.model_validate(op["spec"])
+            root = studio.store.path.parent
+            if op["kind"] == "video":
+                clip = _video(root, project, op, studio.runtime)
+                uri = clip["video_url"]
+                asset = result_asset(order, uri, clip)
+            else:
+                if not op["files"]:
+                    raise ValueError("原图尚未保存，请核对计费记录")
+                uri = op["files"][0]
+                read_reference(root, project, uri.removeprefix("studio-reference://"))
+                asset = result_asset(order, uri, {})
+            with studio.runtime.db(write=True) as db:
+                studio.runtime.check_owner(db, project)
+                studio.runtime.resolve(db, project, operation, "done", "已取回原画布任务", None, [uri], "stored")
+                studio.store.canvas.add(db, project, asset)
+                db.execute("UPDATE canvas_runs SET status='success',detail='已取回原任务' WHERE job=?", (op["job"],))
+            return state
         note = _recover(state, studio.store.path.parent, op, studio.runtime)
         actual, decision = op["actual"], "done"
     else:

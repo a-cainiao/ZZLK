@@ -1,6 +1,6 @@
 # Frontend
 
-React + TypeScript + Vite 导演工作台。首页使用同一份项目数据展示导演对话、制作流程、素材库和素材画布。旧控制台、旧状态仓库及静态预览页已移除。
+React + TypeScript + Vite 创作界面。默认页面 `/canvas` 打开自由画布，`/canvas/:project` 定位项目。`/studio` 进入导演工作台、执行调试和交付。前后端共享项目 ID，独立保存画布文档与制作版本。见[设计及扩展协议](../docs/映作自由画布设计方案.md)。
 
 ## 技术栈
 
@@ -9,6 +9,7 @@ React + TypeScript + Vite 导演工作台。首页使用同一份项目数据展
 - shadcn/ui 风格源码组件
 - TanStack Query
 - React Router
+- React Flow、Canvas 2D、按需加载的 Three.js
 
 ## 本地运行
 

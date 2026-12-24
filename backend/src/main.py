@@ -26,6 +26,7 @@ settings = get_settings()
 
 from api.local_edit import router as local_edit_router
 from api.studio import router as studio_router
+from api.canvas import router as canvas_router
 from graphs.graph import main_graph
 from graphs.stages import StageExecutionError
 from graphs.state import AssetItem
@@ -60,6 +61,7 @@ configure_logging(
 )
 app = FastAPI(title="Video Agent Workflow")
 app.include_router(studio_router)
+app.include_router(canvas_router)
 app.include_router(local_edit_router)
 
 _cors_origins = [

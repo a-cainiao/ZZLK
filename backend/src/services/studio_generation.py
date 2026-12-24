@@ -137,11 +137,11 @@ def verify_preview(project, plan, confirmation: str, video=None):
     verify_signature(project, plan, confirmation, video if plan.real_video else None)
 
 
-def verify_signature(project, plan, confirmation: str, video=None):
+def verify_signature(project, plan, confirmation: str, video=None, *, error="真实媒体任务需要重新预览并确认本次付费范围"):
     expires, _, signature = confirmation.partition(".")
     if (not expires.isascii() or not expires.isdigit() or len(expires) > 12 or int(expires) < time.time()
             or not signature.isascii() or not hmac.compare_digest(signature, _signature(project, plan, expires, video))):
-        raise ValueError("真实媒体任务需要重新预览并确认本次付费范围")
+        raise ValueError(error)
 
 
 def image_input(root: Path, project: str, uri: str) -> str:
