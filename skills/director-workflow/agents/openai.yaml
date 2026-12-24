@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作导演工作流"
+  short_description: "排查导演任务按镜头执行的范围、预算预占、暂停续跑和交付条件"

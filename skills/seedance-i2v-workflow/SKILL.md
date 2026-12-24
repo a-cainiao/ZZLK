@@ -1,82 +1,26 @@
 ---
 name: seedance-i2v-workflow
-description: Optimize Doubao Seedance image-to-video and multimodal video generation workflows in this project. Use when tuning storyboard prompts, first-frame or first-last-frame image-to-video prompts, Ark content generation task payloads, video model parameters, reference image ordering, retry strategy, or quality failure fixes for Seedance/Volcengine media generation.
+description: 在映作中编写或排查 Seedance 图生视频提示词、首尾帧与多图顺序、逐镜规格、方舟任务回执和原片恢复。适用于运镜不稳、计费时长不符或视频任务中断。
 ---
 
-# Seedance I2V Workflow
+# 映作的 Seedance 图生视频
 
-## Overview
+## 按创作入口选择输入
 
-Use this skill to convert storyboard scenes and reference assets into stable Seedance video-generation requests for the project backend. Keep prompts cinematic but constrained: one main action, clear camera language, ordered material references, and no generated on-screen text.
+- **自由画布**的[视频卡](../../backend/src/services/canvas_generation.py)按连线顺序使用固定版本。首帧模式接一张图，首尾帧接起点和终点，多图参考按图片编号说明用途。选择本机 ComfyUI 模板时走独立执行路径。
+- **Studio 正式制作**在[逐镜生成](../../backend/src/tools/production.py)中按镜头选择首帧或首尾帧。核对镜头绑定、已采用参考帧、实际模型和时长。若从[素材画布](../../backend/src/services/asset_video.py)直接生成独立短片，改查已选素材卡、去重后的基准图和动作描述。
+- **LangGraph CLI** 的[质检子图](../../backend/src/graphs/loop_graph_retry.py)依据目标镜号、已有片段和质检结果决定生成范围。其配置和预算独立于 Studio，直接运行主图可能继续提交真实请求。
 
-## Workflow
+## 把分镜写成连续动作
 
-1. Identify the generation mode:
-   - `first_frame_only`: one image anchors the starting frame.
-   - `first_last_frame`: two images anchor start and end states; use for continuity.
-   - `reference_image`: 1-9 ordered images guide subject, product, style, logo, or scene.
-   - `text_only`: no reference image is available.
+先写清画面起点、一个主要动作、镜头如何移动及落点。首尾帧要能通过连续动作衔接。显著换景或换人时考虑拆镜。多图输入使用实际顺序中的「图片1」「图片2」，不要把素材编号或文件名写成视觉描述。
 
-2. Shape the prompt:
-   - Start with subject and environment.
-   - Add exactly one visual action.
-   - Add shot type, composition, light, style, and camera movement.
-   - For storyboard output, separate `ai_visual_prompt` for reference images from `seedance_prompt` for video generation.
-   - Fill `first_frame_intent`, `last_frame_intent`, and `motion_between_frames` so first-last-frame generation has two stable visual states and one controlled motion.
-   - Put captions, prices, slogans, QR codes, and phone numbers in post-production fields only.
-   - If references are provided, refer to them as `图片1`, `图片2`, `视频1`, or `音频1` according to request order; never refer to asset IDs in the prompt.
+> 图片1提供杯子造型与青釉纹理，图片2提供窗边木桌和左侧晨光。近景，镜头缓慢推进。清水从画面右上方注入，水位升至杯口下两厘米后停止。杯柄始终朝右，杯口完整入画，下方留出字幕空间。
 
-3. Shape the request:
-   - Use `content[0] = {"type": "text", "text": prompt}`.
-   - Add image references as `{"type": "image_url", "image_url": {"url": ...}, "role": ...}`.
-   - Use `role="first_frame"` and `role="last_frame"` for first/last-frame flows.
-   - Use `role="reference_image"` for Seedance 2.0 multimodal reference generation.
-   - Set `return_last_frame=true` when chaining multiple clips.
-   - Prefer `ratio="adaptive"` when input image ratio may not exactly match the output video.
+[分镜模板](../../backend/prompts/storyboard.md)用 `ai_visual_prompt` 写静态构图，`first_frame_intent`、`last_frame_intent` 写起止状态，`motion_between_frames` 写过渡，`seedance_prompt` 写运镜与动作。精确文案放入 `caption` 供后期处理。素材画布独立短片使用[素材视频模板](../../backend/prompts/asset_video.md)。
 
-4. Poll and persist:
-   - Create tasks through `/contents/generations/tasks` or the Ark SDK.
-   - Poll `queued`, `running`, and similar non-terminal states until `succeeded` or failure.
-   - Extract `content.video_url`, `content.last_frame_url`, `usage`, `id`, and `error`.
-   - Download or transfer returned video URLs promptly; generated video URLs are temporary.
+## 先核价，再区分查询和重做
 
-## Prompt Rules
+调试和提示词调整可用离线测试。真实生成限定在用户授权范围内，画布和 Studio 沿用预览、核价和确认。任务中断先查原回执。提交结果不明时停止新建，质检失败也不自动获得重做授权。
 
-- Use short, controllable motion words: stable, natural, slow push-in, slight handheld, smooth pan.
-- Avoid asking one clip to perform multiple beats. Split cuts when a subject changes action, camera position, scene, outfit, or product state.
-- Keep product/logo/text fidelity expectations realistic. For exact copy, use post-production overlays.
-- For first-last-frame prompts, describe the transition between two compatible states instead of demanding a sudden transformation.
-- For people or hands, add explicit quality constraints: natural hands, clear face, stable identity, no extra fingers.
-- For vertical short videos, include safe-area constraints and keep important subject matter away from edges.
-
-## Request Defaults
-
-In this project, prefer these `.env` defaults for real Volcengine media generation:
-
-```env
-MEDIA_PROVIDER=volcengine
-VOLCENGINE_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
-VIDEO_MODEL=doubao-seedance-2-0-260128
-VIDEO_GENERATION_MODE=first_last_frame
-VIDEO_RATIO=adaptive
-VIDEO_RESOLUTION=720p
-VIDEO_DURATION=5
-VIDEO_RETURN_LAST_FRAME=true
-VIDEO_POLL_INTERVAL=10
-VIDEO_MAX_WAIT_TIME=900
-VIDEO_WATERMARK=false
-```
-
-Use `doubao-seedance-2-0-fast-260128` when throughput matters more than maximum quality. Use the standard Seedance 2.0 model when first/last-frame stability, editing, or subject consistency matters more.
-
-## Troubleshooting
-
-- **Frame jumps or stretching**: crop source images to the target ratio or use `VIDEO_RATIO=adaptive`.
-- **Subject drift**: reduce action complexity, add stronger subject descriptors, and use first-last-frame mode.
-- **Bad text in frame**: remove all exact text from `ai_visual_prompt`; put it in `caption`.
-- **Weak motion**: replace vague mood words with a concrete visual action and camera movement.
-- **Task queues slowly**: reduce `PARALLEL_VIDEO_WORKERS`, use `service_tier=flex` only when offline latency is acceptable, or choose a fast model variant.
-
-## References
-
-Read `references/ark-seedance.md` when changing API parameters, request content roles, model selection, or quality/retry behavior.
+调整请求角色、规格、计费时长，或排查超时、落盘和重试时，读[方舟视频任务与离线用例](references/ark-seedance.md)。

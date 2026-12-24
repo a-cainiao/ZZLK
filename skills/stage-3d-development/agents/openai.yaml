@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作 3D Box"
+  short_description: "开发三维布景、相机和灯光，核对机位预览与导出参考图的一致性"

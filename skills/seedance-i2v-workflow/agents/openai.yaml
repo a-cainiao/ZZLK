@@ -1,4 +1,4 @@
 interface:
-  display_name: "Seedance I2V Workflow"
-  short_description: "Tune Seedance video prompts and Ark tasks."
-  default_prompt: "Use $seedance-i2v-workflow to tune a storyboard scene into a stable Seedance image-to-video request."
+  display_name: "映作 Seedance 图生视频"
+  short_description: "编写运镜提示词，核对首尾帧、多图顺序、视频报价和方舟任务回执"
+  default_prompt: "请用 $seedance-i2v-workflow 核对这段分镜的首尾帧顺序、运镜提示词和视频请求。"

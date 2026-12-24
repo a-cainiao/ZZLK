@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作视频剪辑"
+  short_description: "开发本地剪辑、画布组片与单镜替换，检查时间线、音轨和成片"

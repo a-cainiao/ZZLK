@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作代码片头"
+  short_description: "开发浏览器动效模板，核对逐帧预览、帧上传和静音 MP4 导出"

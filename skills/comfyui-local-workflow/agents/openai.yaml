@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作本机 ComfyUI"
+  short_description: "配置映作本机推理模板，排查节点预检、回执恢复与原件入库"

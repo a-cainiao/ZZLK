@@ -1,64 +1,26 @@
 ---
 name: seedream-image-workflow
-description: Optimize Doubao Seedream image generation in this project. Use when tuning reference-image prompts, multi-reference image inputs, sequential image generation for first/last-frame pairs, image API payloads, local persistence of temporary Seedream URLs, or visual consistency issues in backend reference image generation.
+description: 在映作中编写或排查 Seedream 参考图提示词、素材绑定、首尾帧生成、方舟生图请求与图片保存。适用于角色漂移、参考图错序、缺帧和真实生图额度问题。
 ---
 
-# Seedream Image Workflow
+# 映作的 Seedream 生图
 
-## Overview
+## 先确定图片从哪里来
 
-Use this skill to produce stable reference images for the project backend. Keep the image request explicit: say which input image is being referenced, what must stay fixed, what may change, and how many related images should be generated.
+- **自由画布**的[图片卡](../../backend/src/services/canvas_generation.py)每次生成一张图。检查上游文字、本卡描述、输入边顺序和每条边固定的素材版本。上游换图后，旧分支默认继续用原版。选择本机模板时走 ComfyUI，排查该模板即可。
+- **Studio** 的[素材候选图](../../backend/src/services/studio_artwork.py)和[逐镜参考帧](../../backend/src/tools/production.py)分别处理。候选图需另行采用。分镜先核对素材绑定和每镜首帧或首尾帧决策，再按实际复用情况计算张数。
+- **LangGraph CLI** 的[参考图节点](../../backend/src/graphs/nodes/generate_ref_images_node.py)按目标镜号、素材匹配和运行配置准备输入。[命令行主图](../../backend/src/graphs/graph.py)还会继续生成视频，且不经过 Studio 付费确认。只测图片时运行离线用例。
 
-## Workflow
+## 写出可核对的画面
 
-1. Choose the image mode:
-   - Text-to-image: no usable reference image is available.
-   - Reference image generation: pass role, scene, object, or style references through the `image` field.
-   - Sequential pair: generate 2 related images for the same shot's first and last frames.
-   - Fallback pair: generate first frame, then use it as a reference image for the last frame.
+先按实际图片顺序描述各图用途，再写固定特征与本帧状态。多人共用一张基准图时，沿用同一编号并分别写明人物特征。把需要精确排版的文字留给字幕或后期。
 
-2. Shape the prompt:
-   - Describe subject, stable identity traits, scene layout, key objects, composition, light, and style.
-   - If images are provided, refer to them as `参考图1`, `参考图2`, and so on, matching request order.
-   - State the invariant visual anchors: same person, clothing, hairstyle, prop count, scene layout, camera distance, and light direction.
-   - State the allowed change: only the start/end state implied by the motion.
-   - Put exact text, price, slogan, QR code, phone number, and subtitles outside the generated image.
+> 参考图1提供青瓷杯的釉色和把手形状，参考图2提供窗边木桌和左侧晨光。固定近景，杯柄朝右，画面下方留出字幕空间。首帧水位在杯底，尾帧水位到杯口下两厘米。只改变水位，杯子和机位保持不动。
 
-3. Shape the request:
-   - Use `/images/generations` through the existing HTTP adapter, not a platform-bound runtime.
-   - Use `image` for up to 14 reference inputs.
-   - For first/last-frame generation, reserve 2 outputs and pass at most 13 reference inputs.
-   - Use `sequential_image_generation="auto"` and `sequential_image_generation_options.max_images=2` for paired outputs.
-   - Use `response_format="url"` or `b64_json`; when URL is used, download immediately because generated URLs are temporary.
+单图只保留对应时刻。分镜用 `ai_visual_prompt` 描述静态构图，用 `first_frame_intent`、`last_frame_intent` 描述起止状态，把连续动作写入 `motion_between_frames`。维护模板时分别修改[分镜参考图](../../backend/prompts/reference_image.md)或[素材候选图](../../backend/prompts/asset_reference.md)。
 
-4. Persist and review:
-   - Save images and metadata under `runtime/media/reference_images/{run_id}/`.
-   - Metadata should include prompt, request payload, model, remote URL, local path, actual size, raw response, and sequence index.
-   - Review contact sheets before video generation when scenes contain recurring people, fixed locations, or products.
+## 验证与提交
 
-## Prompt Formula
+调整提示词、修复代码或调试默认使用离线测试。真实生成需在用户已授权的素材及张数范围内执行，画布和 Studio 沿用预览、确认、额度与回执流程。响应不明或只收到首帧时先查原请求，避免重复计费。
 
-Use:
-
-```text
-参考图说明；固定视觉锚点；首帧状态；尾帧状态；只允许变化；构图安全区；禁止项。
-```
-
-Avoid:
-
-- Vague frame states like `起始画面` or `结束画面`.
-- Big scene changes between first and last frame.
-- Prompt dumps of Python dictionaries or raw manifests.
-- Asking the image model to render accurate Chinese text.
-
-## Troubleshooting
-
-- **Subject drift**: add stronger visual anchors and use sequential pair generation.
-- **Tail frame looks redrawn**: use first frame as a reference for the tail-frame fallback.
-- **Old images pollute review**: isolate output by `run_id`.
-- **URL expires**: download provider URLs immediately and store local paths in metadata.
-- **Bad hands or text**: keep exact text out of image prompts and add explicit negative constraints.
-
-## References
-
-Read `references/ark-seedream.md` when changing API payload fields, pair-generation logic, prompt templates, or persistence behavior.
+修改请求、核对组图能力、处理缺帧或检查文件时，读[方舟图片适配与离线用例](references/ark-seedream.md)。

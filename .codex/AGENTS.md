@@ -1,23 +1,18 @@
-# Codex Local Instructions
+# 映作本地开发环境
 
-## Command Runtime
+项目分工和验证命令见[根目录开发指南](../AGENTS.md)。以下示例从仓库根目录执行。
 
-- On Windows local development, prefer running shell commands through `cmd`.
-- Use the conda environment `zzlk` for Python backend commands.
-- Prefer direct interpreter calls when possible:
+Windows 下优先使用项目的 Python 3.12 解释器。仓库已有虚拟环境时，可以直接检查前后端连接。
 
 ```cmd
-C:\Users\Administrator\.conda\envs\zzlk\python.exe backend\src\main.py -m http -p 5000
+.venv\Scripts\python.exe scripts\studio_dev.py --check
 ```
 
-- If using conda explicitly, run commands in `zzlk`:
+使用 conda 时，在已初始化的终端中激活 `zzlk`。PowerShell 加载配置出错时可以使用已配置 conda 的命令提示符或直接调用环境中的 Python。
 
 ```cmd
 conda activate zzlk
-python backend\src\main.py -m http -p 5000
+python scripts\studio_dev.py
 ```
 
-## Notes
-
-- Avoid relying on the default PowerShell Python environment for backend execution.
-- PowerShell profile/conda initialization may print noisy startup errors; prefer `cmd /d /c` or the direct `zzlk` Python executable for reliable command execution.
+Linux 下项目虚拟环境的解释器通常位于 `.venv/bin/python`。Playwright 默认查找项目虚拟环境，使用其他环境时可通过 `STUDIO_PYTHON` 指定解释器。不要将个人账户路径写入仓库。

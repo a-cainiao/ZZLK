@@ -1,4 +1,4 @@
 interface:
-  display_name: "Seedream Image Workflow"
-  short_description: "Optimize Seedream reference-image generation."
-  default_prompt: "Use this skill when optimizing Seedream image prompts, reference-image inputs, sequential image generation, and local image artifact persistence in this project."
+  display_name: "映作 Seedream 生图"
+  short_description: "编写参考图提示词，核对画布和分镜使用的素材、首尾帧及生图额度"
+  default_prompt: "请用 $seedream-image-workflow 检查这段分镜的角色参考图、首尾帧提示词和生成张数。"

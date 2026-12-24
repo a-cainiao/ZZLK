@@ -1,0 +1,3 @@
+interface:
+  display_name: "映作画布交互"
+  short_description: "开发画布卡片、连线、分组和提案，排查保存与撤销时的版本冲突"
