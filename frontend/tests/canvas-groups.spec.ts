@@ -3,7 +3,8 @@ import { join } from "node:path"
 import type { Snapshot } from "../src/features/canvas/model"
 
 const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true})
-const heading=(page:Page,name:string)=>page.getByRole("article",{name,exact:true}).locator(".fc-node-heading")
+// The expanded model picker can overlap the middle of the next header. Click its title.
+const heading=(page:Page,name:string)=>page.getByRole("article",{name,exact:true}).getByText(name,{exact:true})
 const saved=(page:Page)=>expect(button(page,"已保存")).toBeVisible()
 
 async function grouped(page:Page,template:RegExp,members:string[]) {
